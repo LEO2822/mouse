@@ -67,3 +67,16 @@ func TestProgressiveStyles(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedInlineAndTasks(t *testing.T) {
+	for source, want := range map[string]string{
+		"- [x] **Run `go test` now**": "☑ Run go test now",
+		"- [ ] *Read docs*":           "☐ Read docs",
+		"**Use `go test":              "Use go test",
+		"`**literal**`":               "**literal**",
+	} {
+		if got := sgr.ReplaceAllString(paragraph(source, true), ""); got != want {
+			t.Errorf("%q: got %q", source, got)
+		}
+	}
+}

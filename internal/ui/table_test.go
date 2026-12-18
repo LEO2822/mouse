@@ -52,3 +52,19 @@ func TestTableUpdatesByRow(t *testing.T) {
 		t.Fatal(live)
 	}
 }
+
+func TestTablePipeAndCompactLayout(t *testing.T) {
+	var tr transcript
+	tr.feed("| Input | Meaning |\n|---|---|\n| `a || b` | a \\| b |", false, 50)
+	if tr.holdRow() {
+		t.Fatal("closed row hidden")
+	}
+	wide := strings.Join(tr.preview(50), "\n")
+	if !strings.Contains(wide, "a || b") || !strings.Contains(wide, "a | b") || !strings.Contains(wide, "┬") {
+		t.Fatal(wide)
+	}
+	narrow := strings.Join(tr.feed("", true, 10), "\n")
+	if !strings.Contains(narrow, "a || b") || strings.Contains(narrow, "---") || strings.Contains(narrow, "`") {
+		t.Fatal(narrow)
+	}
+}
