@@ -26,6 +26,7 @@ type active struct {
 	rows     []string
 	next     tea.Msg
 	command  string
+	calls    []call
 	approval chan bool
 	usage    agent.Usage
 	stopping bool
@@ -100,6 +101,12 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
 	}
+	if len(t.calls) > 0 {
+		e.Delta = strings.TrimLeft(e.Delta, "\r\n")
+		if strings.TrimSpace(e.Delta) == "" {
+			e.Delta = ""
+		}
+	}
 	lines := t.text.feed(e.Delta, e.Command != "", inner(w))
 	t.lines = append(t.lines, lines...)
 	t.rows = append(t.rows, replyLines(lines, w)...)
@@ -127,26 +134,11 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		}
 	}
 	if e.Result != "" {
-		status := strings.SplitN(e.Result, "\n", 2)[0]
-		label, mark := "Ran", dim.Render("● ")
-		suffix := ""
-		if !e.Ran {
-			label, mark = "Denied", warn.Render("○ ")
-		} else if status != "exit 0" {
-			label, mark = "Failed", warn.Render("● ")
-			short, _, _ := strings.Cut(status, " (")
-			suffix = "  ·  " + strings.Replace(short, "exit status", "exit", 1)
-			if short == "exit status 127" {
-				suffix = "  ·  command not found"
-			}
-		}
-		room := inner(w) - lipgloss.Width(label+suffix) - 1
-		if room < 8 {
-			suffix = ""
-			room = inner(w) - len(label) - 1
-		}
-		output = append(output, mark+dim.Render(label+" ")+clip(e.Command, room)+dim.Render(suffix), "")
+		t.calls = append(t.calls, result(e))
 		t.command = ""
+	}
+	if e.Delta != "" {
+		output = t.flushCalls(output, w)
 	}
 	if len(output) > 0 {
 		printed := strings.Join(output, "\n")
@@ -161,6 +153,7 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	t.cancel()
 	lines := append(t.rows, replyLines(t.text.feed("", true, inner(w)), w)...)
+	lines = t.flushCalls(lines, w)
 	summary := fmt.Sprintf("%.1fs", time.Since(t.start).Seconds()) + usage(f.turn.Usage.In, f.turn.Usage.Out)
 	if f.turn.Runs > 0 {
 		noun := "command"
@@ -205,7 +198,7 @@ func (t *active) display(w, h int) string {
 	elapsed := time.Since(t.start)
 	state := "Generating"
 	if t.command != "" {
-		state = "Running " + clip(t.command, max(8, w-42))
+		state = "Working"
 	}
 	if t.stopping {
 		state = "Stopping"
@@ -213,6 +206,9 @@ func (t *active) display(w, h int) string {
 	rows := append([]string(nil), t.rows...)
 	rows = append(rows, replyLines(t.text.preview(inner(w)), w)...)
 	body := ""
+	if row := t.callRow(w); row != "" {
+		body = row + "\n\n"
+	}
 	if len(rows) > 0 {
 		body = strings.Join(rows[max(0, len(rows)-max(1, h-11)):], "\n") + "\n\n"
 	}
