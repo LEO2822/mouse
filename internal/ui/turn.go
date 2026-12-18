@@ -223,19 +223,29 @@ func (t *active) display(w, h int) string {
 		label := "ctrl+y allow once    n deny    esc twice to stop"
 		if len(label) > inner(w) {
 			label = "ctrl+y allow   n deny"
+			if len(label) > inner(w) {
+				label = "ctrl+y / n"
+			}
 		}
 		command := strconv.QuoteToASCII(t.command)
 		if !t.allow(w, h) {
-			label = "Too long to review. Resize or press n to deny."
+			label = "Resize to review or press n to deny."
+			if len(label) > inner(w) {
+				label = "Resize or n to deny"
+			}
 			command = clip(command, w-5)
 		}
-		parts := []string{t.status(w, time.Now()), "  " + warn.Render("Run outside the sandbox?")}
+		question := "Run outside the sandbox?"
+		if len(question) > inner(w) {
+			question = "Unsandboxed Bash?"
+		}
+		parts := []string{t.status(w, time.Now()), "  " + warn.Render(clip(question, inner(w)))}
 		for len(command) > 0 {
 			n := min(inner(w), len(command))
 			parts = append(parts, "  "+bold.Render(command[:n]))
 			command = command[n:]
 		}
-		return strings.Join(parts, "\n") + "\n  " + dim.Render(label) + "\n"
+		return strings.Join(parts, "\n") + "\n  " + dim.Render(clip(label, inner(w))) + "\n"
 	}
 	rows := append([]string(nil), t.rows...)
 	rows = append(rows, replyLines(t.text.preview(inner(w)), w)...)

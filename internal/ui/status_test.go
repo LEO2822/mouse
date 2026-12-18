@@ -75,3 +75,16 @@ func TestCompacting(t *testing.T) {
 		t.Fatal("cancellation changed history")
 	}
 }
+
+func TestApprovalLayout(t *testing.T) {
+	a := active{start: time.Now(), approval: make(chan bool, 1)}
+	for _, command := range []string{"pwd", strings.Repeat("long command ", 100)} {
+		a.command = command
+		for w := 20; w <= 80; w++ {
+			screen := a.display(w, 20)
+			if lipgloss.Width(screen) >= w || !strings.Contains(screen, "Asking") || a.allow(w, 20) != strings.Contains(screen, "ctrl+y") {
+				t.Fatalf("at %d: %q", w, screen)
+			}
+		}
+	}
+}
