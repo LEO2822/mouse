@@ -42,6 +42,9 @@ func (h History) Messages() []Message {
 }
 
 func (h *History) keep(t Turn, size int) {
+	if t.Compacted {
+		h.turns = nil
+	}
 	h.turns = append(h.turns, record{t.Messages, size})
 	total := 0
 	for i := len(h.turns) - 1; i >= 0; i-- {
@@ -59,7 +62,6 @@ func (h *History) Append(t Turn) error {
 	if err != nil {
 		return err
 	}
-	h.keep(t, len(data)+1)
 	if err = os.MkdirAll(filepath.Dir(h.path), 0700); err != nil {
 		return err
 	}
@@ -71,6 +73,9 @@ func (h *History) Append(t Turn) error {
 	closeErr := f.Close()
 	if err != nil {
 		return err
+	}
+	if closeErr == nil {
+		h.keep(t, len(data)+1)
 	}
 	return closeErr
 }

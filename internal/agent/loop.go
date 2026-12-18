@@ -16,9 +16,10 @@ type Event struct {
 	RetryAt                time.Time
 }
 type Turn struct {
-	Messages []Message
-	Usage    Usage
-	Runs     int
+	Messages  []Message
+	Usage     Usage
+	Runs      int
+	Compacted bool `json:",omitempty"`
 }
 
 func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []Message, send func(Event)) (Turn, error) {
