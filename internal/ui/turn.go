@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"mouse/internal/agent"
 )
 
@@ -21,6 +22,8 @@ type active struct {
 	events   chan tea.Msg
 	start    time.Time
 	text     transcript
+	rows     []string
+	next     tea.Msg
 	command  string
 	approval chan bool
 	usage    agent.Usage
@@ -31,7 +34,38 @@ func (t *active) tick() tea.Cmd {
 	start := t.start
 	return tea.Tick(160*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
 }
-func (t *active) wait() tea.Msg { return <-t.events }
+
+// Only one wait command is active. Keep tool and completion events in order.
+func (t *active) wait() tea.Msg {
+	if t.next != nil {
+		msg := t.next
+		t.next = nil
+		return msg
+	}
+	msg := <-t.events
+	e, ok := msg.(agent.Event)
+	if !ok || e.Delta == "" {
+		return msg
+	}
+	frame := time.NewTimer(24 * time.Millisecond)
+	defer frame.Stop()
+	var text strings.Builder
+	text.WriteString(e.Delta)
+	for text.Len() < 4096 {
+		select {
+		case <-frame.C:
+			return agent.Event{Delta: text.String()}
+		case msg := <-t.events:
+			part, ok := msg.(agent.Event)
+			if !ok || part.Delta == "" {
+				t.next = msg
+				return agent.Event{Delta: text.String()}
+			}
+			text.WriteString(part.Delta)
+		}
+	}
+	return agent.Event{Delta: text.String()}
+}
 
 func startTurn(a account, prompt string) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -52,7 +86,7 @@ func startTurn(a account, prompt string) (*active, tea.Cmd) {
 	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+dim.Render("│ ")+bold.Render(clean(prompt))+"\n"), launch))
 }
 
-func (t *active) receive(e agent.Event, w int) tea.Cmd {
+func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if t.stopping {
 		return t.wait
 	}
@@ -81,8 +115,18 @@ func (t *active) receive(e agent.Event, w int) tea.Cmd {
 		lines = append(lines, line)
 		t.command = ""
 	}
-	if len(lines) > 0 {
-		printed := strings.Join(lines, "\n")
+	for _, line := range lines {
+		t.rows = append(t.rows, strings.Split(lipgloss.Wrap(line, max(1, w-2), ""), "\n")...)
+	}
+	// Only move stable batches to scrollback. Keep the active block editable.
+	limit := min(16, max(2, h-12))
+	if len(t.rows) > limit || (e.Command != "" && len(t.rows) > 0) {
+		cut := len(t.rows)
+		if e.Command == "" {
+			cut -= limit / 2
+		}
+		printed := strings.Join(t.rows[:cut], "\n")
+		t.rows = append([]string(nil), t.rows[cut:]...)
 		if printed == "" {
 			printed = " "
 		}
@@ -93,7 +137,7 @@ func (t *active) receive(e agent.Event, w int) tea.Cmd {
 
 func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	t.cancel()
-	lines := t.text.feed("", true, w)
+	lines := append(t.rows, t.text.feed("", true, w)...)
 	summary := fmt.Sprintf("%.1fs", time.Since(t.start).Seconds()) + usage(f.turn.Usage.In, f.turn.Usage.Out)
 	if f.turn.Runs > 0 {
 		summary = fmt.Sprintf("Bash × %d  ·  ", f.turn.Runs) + summary
@@ -131,5 +175,12 @@ func (t *active) display(w, h int) string {
 	if t.stopping {
 		state = "Stopping"
 	}
-	return t.text.live(w) + accent.Render(spinner[int(elapsed/(160*time.Millisecond))%len(spinner)]) + dim.Render(fmt.Sprintf(" %s  %ds%s  ·  esc stop", state, int(elapsed.Seconds()), usage(t.usage.In, t.usage.Out))) + "\n"
+	body := t.text.live(w)
+	if len(t.rows) > 0 {
+		body = strings.Join(t.rows, "\n") + "\n" + body
+	}
+	if body != "" {
+		body += "\n"
+	}
+	return body + accent.Render(spinner[int(elapsed/(160*time.Millisecond))%len(spinner)]) + dim.Render(fmt.Sprintf(" %s  %ds%s  ·  esc stop", state, int(elapsed.Seconds()), usage(t.usage.In, t.usage.Out))) + "\n"
 }
