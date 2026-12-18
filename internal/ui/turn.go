@@ -32,7 +32,7 @@ type active struct {
 
 func (t *active) tick() tea.Cmd {
 	start := t.start
-	return tea.Tick(160*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return pulse{start} })
 }
 
 // Only one wait command is active. Keep tool and completion events in order.
@@ -67,7 +67,7 @@ func (t *active) wait() tea.Msg {
 	return agent.Event{Delta: text.String()}
 }
 
-func startTurn(a account, prompt string) (*active, tea.Cmd) {
+func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now()}
 	history := a.history.Messages()
@@ -83,7 +83,7 @@ func startTurn(a account, prompt string) (*active, tea.Cmd) {
 		}()
 		return t.wait()
 	}
-	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+dim.Render("│ ")+bold.Render(clean(prompt))+"\n"), launch))
+	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(prompt, w)+"\n"), launch))
 }
 
 func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
@@ -99,25 +99,33 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
 	}
-	lines := t.text.feed(e.Delta, e.Command != "", w)
+	lines := replyLines(t.text.feed(e.Delta, e.Command != "", inner(w)), w)
+	if e.Command != "" && len(t.rows)+len(lines) > 0 {
+		lines = append(lines, "")
+	}
 	if e.Result != "" {
 		status := strings.SplitN(e.Result, "\n", 2)[0]
-		label := mint.Render("● ") + "Ran "
+		label, mark := "Ran", dim.Render("● ")
+		suffix := ""
 		if !e.Ran {
-			label = warn.Render("○ ") + "Denied "
+			label, mark = "Denied", warn.Render("○ ")
 		} else if status != "exit 0" {
-			label = warn.Render("● ") + "Failed "
+			label, mark = "Failed", warn.Render("● ")
+			short, _, _ := strings.Cut(status, " (")
+			suffix = "  ·  " + strings.Replace(short, "exit status", "exit", 1)
+			if short == "exit status 127" {
+				suffix = "  ·  command not found"
+			}
 		}
-		line := label + dim.Render(clip(e.Command, w-12))
-		if e.Ran && status != "exit 0" {
-			line += "  " + dim.Render(status)
+		room := inner(w) - lipgloss.Width(label+suffix) - 1
+		if room < 8 {
+			suffix = ""
+			room = inner(w) - len(label) - 1
 		}
-		lines = append(lines, line)
+		lines = append(lines, mark+dim.Render(label+" ")+clip(e.Command, room)+dim.Render(suffix), "")
 		t.command = ""
 	}
-	for _, line := range lines {
-		t.rows = append(t.rows, strings.Split(lipgloss.Wrap(line, max(1, w-2), ""), "\n")...)
-	}
+	t.rows = append(t.rows, lines...)
 	// Only move stable batches to scrollback. Keep the active block editable.
 	limit := min(16, max(2, h-12))
 	if len(t.rows) > limit || (e.Command != "" && len(t.rows) > 0) {
@@ -137,10 +145,14 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 
 func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	t.cancel()
-	lines := append(t.rows, t.text.feed("", true, w)...)
+	lines := append(t.rows, replyLines(t.text.feed("", true, inner(w)), w)...)
 	summary := fmt.Sprintf("%.1fs", time.Since(t.start).Seconds()) + usage(f.turn.Usage.In, f.turn.Usage.Out)
 	if f.turn.Runs > 0 {
-		summary = fmt.Sprintf("Bash × %d  ·  ", f.turn.Runs) + summary
+		noun := "command"
+		if f.turn.Runs != 1 {
+			noun += "s"
+		}
+		summary = fmt.Sprintf("Ran %d %s · ", f.turn.Runs, noun) + summary
 	}
 	if t.stopping {
 		summary = "Stopped  ·  " + summary
@@ -149,7 +161,10 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	} else if err := h.Append(f.turn); err != nil {
 		lines = append(lines, warn.Render("History not saved: "+clean(err.Error())))
 	}
-	lines = append(lines, "", dim.Render(summary))
+	if len(lines) > 0 && lines[len(lines)-1] != "" {
+		lines = append(lines, "")
+	}
+	lines = append(lines, "  "+dim.Render(clip(summary, inner(w))))
 	return tea.Println(strings.Join(lines, "\n"))
 }
 
@@ -164,10 +179,15 @@ func (t *active) display(w, h int) string {
 			label = "Too long to review. Resize or press n to deny."
 			command = clip(command, w-5)
 		}
-		return warn.Render("Run outside the sandbox?") + "\n" + bold.Width(max(1, w-3)).Render(command) + "\n" + dim.Render(label) + "\n"
+		parts := []string{"  " + warn.Render("Run outside the sandbox?")}
+		for len(command) > 0 {
+			n := min(inner(w), len(command))
+			parts = append(parts, "  "+bold.Render(command[:n]))
+			command = command[n:]
+		}
+		return strings.Join(parts, "\n") + "\n  " + dim.Render(label) + "\n"
 	}
 	elapsed := time.Since(t.start)
-	spinner := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 	state := "Generating"
 	if t.command != "" {
 		state = "Running " + clip(t.command, max(8, w-42))
@@ -175,12 +195,15 @@ func (t *active) display(w, h int) string {
 	if t.stopping {
 		state = "Stopping"
 	}
-	body := t.text.live(w)
-	if len(t.rows) > 0 {
-		body = strings.Join(t.rows, "\n") + "\n" + body
+	rows := append([]string(nil), t.rows...)
+	rows = append(rows, replyLines(t.text.preview(inner(w)), w)...)
+	body := ""
+	if len(rows) > 0 {
+		body = strings.Join(rows[max(0, len(rows)-max(1, h-11)):], "\n") + "\n\n"
 	}
-	if body != "" {
-		body += "\n"
+	info := fmt.Sprintf("%s (%ds)%s", state, int(elapsed.Seconds()), usage(t.usage.In, t.usage.Out))
+	if lipgloss.Width(info)+16 < w {
+		info += "  ·  esc stop"
 	}
-	return body + accent.Render(spinner[int(elapsed/(160*time.Millisecond))%len(spinner)]) + dim.Render(fmt.Sprintf(" %s  %ds%s  ·  esc stop", state, int(elapsed.Seconds()), usage(t.usage.In, t.usage.Out))) + "\n"
+	return body + "  " + dim.Render(clip(info, inner(w))) + "\n"
 }

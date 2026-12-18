@@ -10,7 +10,7 @@ func TestTablePreview(t *testing.T) {
 	var tr transcript
 	for _, r := range "| Name | Job |\n| --- | --- |\n| **Mouse** | Terminal assistant |" {
 		tr.feed(string(r), false, 27)
-		live := tr.live(27)
+		live := strings.Join(tr.preview(27), "\n")
 		if strings.ContainsAny(live, "|*") || strings.Contains(live, "---") {
 			t.Fatalf("unformatted: %q", live)
 		}
@@ -28,7 +28,7 @@ func TestTablePreview(t *testing.T) {
 func TestCodeWithPipes(t *testing.T) {
 	var tr transcript
 	tr.feed("```text\n| foo | bar |", false, 60)
-	if !strings.Contains(tr.live(60), "| foo | bar |") {
-		t.Fatal(tr.live(60))
+	if !strings.Contains(strings.Join(tr.preview(60), "\n"), "| foo | bar |") {
+		t.Fatal(strings.Join(tr.preview(60), "\n"))
 	}
 }
