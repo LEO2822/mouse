@@ -87,19 +87,31 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	return buf.Buffer.String(), err
 }
 
-func bash(ctx context.Context, dir, mode, cmd string, ask func(string) bool) (string, bool) {
+func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
+	ask := func() bool {
+		answer := make(chan bool, 1)
+		send(Event{Command: cmd, Approval: answer})
+		select {
+		case ok := <-answer:
+			return ok
+		case <-ctx.Done():
+			return false
+		}
+	}
 	isolated := mode == Auto && isolation()
-	if !isolated && mode != Full && !ask(cmd) {
+	if !isolated && mode != Full && !ask() {
 		return "Denied by user. Do not retry.", false
 	}
 	if ctx.Err() != nil {
 		return "Stopped", false
 	}
+	send(Event{Command: cmd})
 	out, err := run(ctx, dir, cmd, isolated)
 	if isolated && err != nil && ctx.Err() == nil && (strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
-		if !ask(cmd) || ctx.Err() != nil {
+		if !ask() || ctx.Err() != nil {
 			return "Denied outside the read-only sandbox. Do not retry.", false
 		}
+		send(Event{Command: cmd})
 		out, err = run(ctx, dir, cmd, false)
 		isolated = false
 	}

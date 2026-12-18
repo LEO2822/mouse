@@ -29,13 +29,26 @@ func TestAgentRoundTrip(t *testing.T) {
 			return `data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`
 		})
 		var streamed string
+		var events []string
 		p := Provider{Name: auth.Router}
 		turn, err := p.Run(context.Background(), t.TempDir(), Restricted, "test", nil, func(e Event) {
 			if e.Approval != nil {
+				events = append(events, "ask")
 				e.Approval <- allow
+			} else if e.Result != "" {
+				events = append(events, "result")
+			} else if e.Command != "" {
+				events = append(events, "run")
 			}
 			streamed += e.Delta
 		})
+		wantEvents := "ask,result"
+		if allow {
+			wantEvents = "ask,run,result"
+		}
+		if strings.Join(events, ",") != wantEvents {
+			t.Fatal(events)
+		}
 		if err != nil || n != 2 || streamed != "done" || len(turn.Messages) != 4 || (turn.Runs == 1) != allow {
 			t.Fatal(turn, err)
 		}

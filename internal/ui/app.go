@@ -148,6 +148,7 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			if key == "n" || key == "enter" || key == "ctrl+y" && t.allow(m.width, m.height) {
 				t.approval <- key == "ctrl+y"
 				t.approval = nil
+				t.command = ""
 			}
 			return nil
 		}
