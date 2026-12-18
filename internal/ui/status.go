@@ -32,6 +32,8 @@ func (t *active) status(w int, now time.Time) string {
 	switch {
 	case t.stopping:
 		state = "Stopping"
+	case now.Before(t.retryAt):
+		state = "Retrying in " + duration(t.retryAt.Sub(now)+time.Second-time.Nanosecond)
 	case t.approval != nil:
 		state = "Asking"
 	case t.command != "":

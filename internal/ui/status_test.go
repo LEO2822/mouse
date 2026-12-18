@@ -40,6 +40,9 @@ func TestActivity(t *testing.T) {
 	check(3, "Running (3s) (↑30 ↓12) · pwd")
 	a.receive(agent.Event{Command: "pwd", Result: "exit 0\n/", Ran: true}, 80, 24)
 	check(4, "Thinking (4s) (↑~32 ↓12)")
+	a.receive(agent.Event{RetryAt: start.Add(7 * time.Second)}, 80, 24)
+	check(5, "Retrying in 2s (5s) (↑~32 ↓12)")
+	check(7, "Thinking (7s) (↑~32 ↓12)")
 	a.receive(agent.Event{Delta: "OK"}, 80, 24)
 	check(65, "Generating (1m05s) (↑~32 ↓~13)")
 }

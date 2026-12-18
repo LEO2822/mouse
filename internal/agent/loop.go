@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 type Event struct {
@@ -12,6 +13,7 @@ type Event struct {
 	Approval               chan bool
 	Usage                  Usage
 	Ran                    bool
+	RetryAt                time.Time
 }
 type Turn struct {
 	Messages []Message
@@ -25,7 +27,7 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		if ctx.Err() != nil {
 			return t, ctx.Err()
 		}
-		reply, u, err := p.Complete(ctx, append(history, t.Messages...), func(s string) { send(Event{Delta: s}) })
+		reply, u, err := p.Complete(ctx, append(history, t.Messages...), send)
 		if err != nil {
 			return t, err
 		}

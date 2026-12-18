@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func (p Provider) Complete(ctx context.Context, h []Message, emit func(string)) (Message, Usage, error) {
+func (p Provider) Complete(ctx context.Context, h []Message, send func(Event)) (Message, Usage, error) {
 	key, err := p.Store.Token(ctx, p.Name)
 	if err != nil {
 		return Message{}, Usage{}, err
@@ -19,14 +19,14 @@ func (p Provider) Complete(ctx context.Context, h []Message, emit func(string)) 
 	if p.Name == auth.Chat {
 		path, build, parse = "/responses", chatBody, chatStream
 	}
-	r, err := p.request(ctx, path, key, build(p.Model, h))
+	r, err := p.openStream(ctx, path, key, build(p.Model, h), send)
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
 	defer r.Close()
 	stop := context.AfterFunc(ctx, func() { r.Close() })
 	defer stop()
-	msg, u, err := parse(r, emit)
+	msg, u, err := parse(r, func(s string) { send(Event{Delta: s}) })
 	if ctx.Err() != nil {
 		return Message{}, u, ctx.Err()
 	}

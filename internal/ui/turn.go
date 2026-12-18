@@ -20,6 +20,7 @@ type active struct {
 	cancel                  context.CancelFunc
 	events                  chan tea.Msg
 	start                   time.Time
+	retryAt                 time.Time
 	text                    transcript
 	lines                   []string
 	rows                    []string
@@ -93,6 +94,7 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if t.stopping {
 		return t.wait
 	}
+	t.retryAt = e.RetryAt
 	if e.Approval != nil {
 		t.approval = e.Approval
 	}

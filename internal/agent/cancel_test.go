@@ -25,7 +25,7 @@ func TestCancelWhileReading(t *testing.T) {
 	timer := time.AfterFunc(time.Second, func() { t.Error("read blocked after cancellation"); w.Close() })
 	defer timer.Stop()
 	p := Provider{Name: auth.Router}
-	_, _, err := p.Complete(ctx, nil, func(string) { cancel() })
+	_, _, err := p.Complete(ctx, nil, func(Event) { cancel() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
