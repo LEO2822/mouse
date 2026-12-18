@@ -59,4 +59,16 @@ func TestIsolation(t *testing.T) {
 			t.Fatal("sandbox allowed", cmd)
 		}
 	}
+	asked := false
+	_, ran := bash(ctx, d, Auto, "echo write > inside", func(cmd string) bool { asked = true; return false })
+	if !asked || ran {
+		t.Fatal("did not ask before switching out of sandbox")
+	}
+	if b, _ := os.ReadFile(filepath.Join(d, "inside")); string(b) != "test" {
+		t.Fatal("unexpected write")
+	}
+	_, ran = bash(ctx, d, Auto, "echo write > inside", func(string) bool { return true })
+	if b, _ := os.ReadFile(filepath.Join(d, "inside")); !ran || string(b) != "write\n" {
+		t.Fatal("approved command did not run")
+	}
 }
