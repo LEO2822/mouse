@@ -53,10 +53,13 @@ func (t *transcript) line(s string, width int) []string {
 		return nil
 	}
 	out := t.flushTable(width)
-	return append(out, t.format(s, false))
+	return append(out, t.format(s, false, width))
 }
 
-func (t *transcript) format(s string, partial bool) string {
+func (t *transcript) format(s string, partial bool, width int) string {
+	if partial && (s == "`" || s == "``" || strings.HasPrefix(s, "```")) {
+		return ""
+	}
 	if strings.HasPrefix(s, "```") {
 		t.code = !t.code
 		if t.code {
@@ -64,10 +67,13 @@ func (t *transcript) format(s string, partial bool) string {
 		} else {
 			s = ""
 		}
-	} else if partial && (s == "`" || s == "``") {
-		return ""
 	} else if t.code {
 		s = "  " + s
+	} else if len(s) >= 3 && (s[0] == '-' || s[0] == '*' || s[0] == '_') && strings.Trim(s, s[:1]) == "" {
+		if partial && s[0] != '-' {
+			return ""
+		}
+		s = dim.Render(strings.Repeat("─", min(48, width)))
 	} else {
 		s = paragraph(s, partial)
 	}

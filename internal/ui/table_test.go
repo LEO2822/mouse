@@ -32,3 +32,23 @@ func TestCodeWithPipes(t *testing.T) {
 		t.Fatal(strings.Join(tr.preview(60), "\n"))
 	}
 }
+
+func TestTableUpdatesByRow(t *testing.T) {
+	var tr transcript
+	tr.feed("| Name | Job |\n| --- | --- |\n| One | A |\n", false, 50)
+	base := strings.Join(tr.preview(50), "\n")
+	if !strings.Contains(base, "One") {
+		t.Fatal(base)
+	}
+	for _, r := range "| Two | A much longer description " {
+		tr.feed(string(r), false, 50)
+		if live := strings.Join(tr.preview(50), "\n"); live != base {
+			t.Fatalf("table moved before row closed: %s", live)
+		}
+	}
+	tr.feed("|", false, 50)
+	live := strings.Join(tr.preview(50), "\n")
+	if !strings.Contains(live, "Two") || live != strings.Join(tr.feed("", true, 50), "\n") {
+		t.Fatal(live)
+	}
+}

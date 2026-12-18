@@ -27,33 +27,30 @@ func (t *transcript) flushTable(width int) []string {
 	if len(lines) < 2 || !divider(lines[1]) {
 		return lines
 	}
-	return drawTable(lines, width, false)
+	return drawTable(lines, width)
 }
 
 func (t transcript) preview(width int) []string {
 	s := clean(t.partial)
-	if !t.code && (len(t.table) > 0 || strings.HasPrefix(s, "|")) {
-		lines := append([]string(nil), t.table...)
-		if len(lines) == 1 && strings.Trim(s, " |:-") == "" {
-			s = ""
+	lines := t.table
+	if !t.code && strings.HasPrefix(s, "|") {
+		// A growing cell would resize every earlier row on each keystroke.
+		if len(lines) > 0 && strings.HasSuffix(strings.TrimSpace(s), "|") &&
+			strings.Count(s, "|") == len(cells(lines[0]))+1 {
+			lines = append(slices.Clone(lines), s)
 		}
-		if strings.HasPrefix(s, "|") {
-			lines = append(lines, s)
-			s = ""
-		}
-		out := drawTable(lines, width, true)
-		if s != "" {
-			out = append(out, t.format(s, true))
-		}
-		return out
+		s = ""
 	}
-	if s == "" {
-		return nil
+	out := drawTable(lines, width)
+	if s != "" {
+		if text := t.format(s, true, width); text != "" {
+			out = append(out, text)
+		}
 	}
-	return []string{t.format(s, true)}
+	return out
 }
 
-func drawTable(lines []string, width int, live bool) []string {
+func drawTable(lines []string, width int) []string {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -71,7 +68,7 @@ func drawTable(lines []string, width int, live bool) []string {
 			cols = append(cols, "")
 		}
 		for j, s := range cols {
-			label := rich(strings.TrimSpace(s), live && i == len(lines)-1)
+			label := rich(strings.TrimSpace(s), false)
 			cols[j] = label
 			sizes[j] = max(sizes[j], lipgloss.Width(label), 3)
 		}
