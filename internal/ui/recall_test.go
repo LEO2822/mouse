@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"mouse/internal/agent"
 	"mouse/internal/auth"
 )
 
@@ -76,5 +78,42 @@ func TestPromptLines(t *testing.T) {
 		if !e.browse(false) || e.prompt.Value() != text {
 			t.Fatal("lost draft")
 		}
+	}
+}
+
+func TestRecallScope(t *testing.T) {
+	m, err := New(t.TempDir(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.selectedProvider = auth.Router
+	m.choose(models, option{id: "test"})
+	m.prompts.add("first")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.popup.pos != 1 || m.prompt.Value() != "" {
+		t.Fatal("menu navigation intercepted")
+	}
+	m.popup = menu{}
+	m.masked = true
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.prompt.Value() != "" || m.secret.Value() != "" {
+		t.Fatal("history in secret field")
+	}
+	m.masked = false
+	if err = m.history.Append(agent.Turn{Messages: []agent.Message{{Role: "user", Text: "saved"}, {Role: "tool", Text: "private result"}, {Role: "assistant", Text: "reply"}}}); err != nil {
+		t.Fatal(err)
+	}
+	m.choose(commands, option{id: "/new"})
+	if len(m.prompts.items) != 0 {
+		t.Fatal("old session leaked")
+	}
+	m.choose(commands, option{id: "/resume"})
+	if strings.Join(m.prompts.items, ",") != "saved" {
+		t.Fatal(m.prompts.items)
+	}
+	m.turn = &active{}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if m.prompt.Value() != "saved" {
+		t.Fatal("cannot recall while streaming")
 	}
 }
