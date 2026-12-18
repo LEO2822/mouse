@@ -172,9 +172,9 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	if t.stopping {
 		summary = "Stopped  ·  " + summary
 	} else if f.err != nil {
-		lines = append(lines, warn.Render(clean(f.err.Error())))
+		lines = append(lines, replyLines([]string{warn.Render(clean(f.err.Error()))}, w)...)
 	} else if err := h.Append(f.turn); err != nil {
-		lines = append(lines, warn.Render("History not saved: "+clean(err.Error())))
+		lines = append(lines, replyLines([]string{warn.Render("History not saved: " + clean(err.Error()))}, w)...)
 	}
 	if len(lines) > 0 && lines[len(lines)-1] != "" {
 		lines = append(lines, "")

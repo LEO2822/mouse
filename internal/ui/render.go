@@ -104,6 +104,10 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 }
 func inner(w int) int { return max(1, w-3) }
 
+func note(text string, width int, style lipgloss.Style) string {
+	return "\n" + strings.Join(replyLines([]string{style.Render(clean(text))}, width), "\n")
+}
+
 func question(s string, w int) string {
 	lines := strings.Split(lipgloss.Wrap(clean(s), inner(w), ""), "\n")
 	for i, v := range lines {

@@ -52,10 +52,10 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				return m.load(m.Provider, "", false)
 			}
 		case "/mode":
-			m.popup = modeMenu()
+			m.popup = modeMenu(m.Mode)
 		case "/new":
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
-			return tea.Println(dim.Render("New session"))
+			return tea.Println(note("New session", m.width, dim))
 		case "/resume":
 			h, e := agent.Resume(m.store.Dir, m.dir, m.Provider)
 			if e != nil {
@@ -63,7 +63,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				return nil
 			}
 			m.history = h
-			lines := []string{dim.Render("Resumed session")}
+			lines := []string{note("Resumed session", m.width, dim)}
 			var tr transcript
 			for _, msg := range h.Messages() {
 				switch msg.Role {
@@ -76,7 +76,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			return tea.Println(strings.Join(lines, "\n"))
 		case "/help":
 			m.popup = commandMenu()
-			return tea.Println(dim.Render("\nenter send   alt+enter newline   esc stop   ctrl+c exit"))
+			return tea.Println(note("enter send   alt+enter newline   esc stop   ctrl+c exit", m.width, dim))
 		}
 	case modes:
 		if row.id == agent.Full {
@@ -91,7 +91,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 	case confirm:
 		if row.id == "yes" {
 			m.Mode = agent.Full
-			return tea.Println(warn.Render("Full access  ·  Bash can change files outside this folder"))
+			return tea.Println(note("Full access  ·  Bash can change files outside this folder", m.width, warn))
 		}
 	}
 	return nil
@@ -103,5 +103,5 @@ func (m *App) persist(status string) tea.Cmd {
 	if status == "" {
 		return nil
 	}
-	return tea.Println("\n  " + dim.Render(clean(status)))
+	return tea.Println(note(status, m.width, dim))
 }
