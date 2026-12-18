@@ -34,6 +34,8 @@ Your prompt  ->  model  ->  reply
 ```
 
 Type while the reply streams. The next draft stays in the prompt until you send it.
+Mouse formats Markdown as it arrives and reveals bursts of text in small groups of words.
+Code stays together when it arrives in one burst. Tables update as rows finish.
 Only one request runs at a time. Completed lines stay in terminal scrollback.
 
 | Key or command | Action |
@@ -126,4 +128,4 @@ go test -c -o ./dist/mouse-ui.test ./internal/ui
 MOUSE_TEST_TERMINAL=1 ./dist/mouse-ui.test -test.run '^TestLive$'
 ```
 
-Try `tool` to request a two-second sleep, `retry` to simulate a temporary outage, and `markdown` for a streamed table.
+Try `tool` to request a two-second sleep, `retry` to simulate a temporary outage, `markdown` for a slow table, or `burst` for one large chunk of Markdown.
