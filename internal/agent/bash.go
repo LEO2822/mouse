@@ -96,6 +96,13 @@ func bash(ctx context.Context, dir, mode, cmd string, ask func(string) bool) (st
 		return "Stopped", false
 	}
 	out, err := run(ctx, dir, cmd, isolated)
+	if isolated && err != nil && ctx.Err() == nil && (strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
+		if !ask(cmd) || ctx.Err() != nil {
+			return "Denied outside the read-only sandbox. Do not retry.", false
+		}
+		out, err = run(ctx, dir, cmd, false)
+		isolated = false
+	}
 	status := "exit 0"
 	if err != nil {
 		status = err.Error()
