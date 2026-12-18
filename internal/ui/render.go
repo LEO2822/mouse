@@ -48,7 +48,7 @@ type transcript struct {
 
 func (t *transcript) line(s string, width int) []string {
 	s = clean(s)
-	if !t.code && strings.HasPrefix(s, "|") && strings.Count(s, "|") > 1 && len(t.table) < 80 {
+	if !t.code && isRow(s) && len(t.table) < 80 {
 		t.table = append(t.table, s)
 		return nil
 	}
@@ -72,57 +72,6 @@ func (t *transcript) format(s string, partial bool) string {
 		s = paragraph(s, partial)
 	}
 	return s
-}
-
-func (t *transcript) flushTable(width int) []string {
-	lines := t.table
-	t.table = nil
-	if len(lines) < 2 || !strings.Contains(lines[1], "---") {
-		return lines
-	}
-	var sizes []int
-	var rows [][]string
-	for i, line := range lines {
-		if i == 1 {
-			continue
-		}
-		cols := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
-		if i == 0 {
-			sizes = make([]int, len(cols))
-		}
-		if len(cols) != len(sizes) {
-			return lines
-		}
-		for j, s := range cols {
-			cols[j] = rich(strings.TrimSpace(s), false)
-			sizes[j] = max(sizes[j], lipgloss.Width(cols[j]))
-		}
-		rows = append(rows, cols)
-	}
-	var parts []string
-	total := 1
-	for _, n := range sizes {
-		total += n + 3
-		parts = append(parts, strings.Repeat("─", n+2))
-	}
-	if total > width {
-		return lines
-	}
-	out := []string{dim.Render("┌" + strings.Join(parts, "┬") + "┐")}
-	for i, row := range rows {
-		if i == 1 {
-			out = append(out, dim.Render("├"+strings.Join(parts, "┼")+"┤"))
-		}
-		s := dim.Render("│")
-		for j, v := range row {
-			if i == 0 {
-				v = bold.Render(v)
-			}
-			s += " " + v + strings.Repeat(" ", sizes[j]-lipgloss.Width(v)+1) + dim.Render("│")
-		}
-		out = append(out, s)
-	}
-	return append(out, dim.Render("└"+strings.Join(parts, "┴")+"┘"))
 }
 
 func (t *transcript) feed(delta string, finish bool, width int) []string {
@@ -154,14 +103,11 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 	return out
 }
 func (t transcript) live(width int) string {
-	rows := append([]string(nil), t.table[max(0, len(t.table)-6):]...)
-	if t.partial != "" {
-		rows = append(rows, t.format(clean(t.partial), true))
-	}
+	rows := t.preview(width)
 	if len(rows) == 0 {
 		return ""
 	}
-	wrapped := strings.Split(lipgloss.Wrap(strings.Join(rows, "\n"), max(1, width-1), ""), "\n")
+	wrapped := strings.Split(lipgloss.Wrap(strings.Join(rows, "\n"), max(1, width), ""), "\n")
 	return strings.Join(wrapped[max(0, len(wrapped)-6):], "\n") + "\n"
 }
 func usage(in, out int) string {
