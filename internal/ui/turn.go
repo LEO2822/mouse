@@ -22,6 +22,7 @@ type active struct {
 	events   chan tea.Msg
 	start    time.Time
 	text     transcript
+	lines    []string
 	rows     []string
 	next     tea.Msg
 	command  string
@@ -99,9 +100,31 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
 	}
-	lines := replyLines(t.text.feed(e.Delta, e.Command != "", inner(w)), w)
-	if e.Command != "" && len(t.rows)+len(lines) > 0 {
-		lines = append(lines, "")
+	lines := t.text.feed(e.Delta, e.Command != "", inner(w))
+	t.lines = append(t.lines, lines...)
+	t.rows = append(t.rows, replyLines(lines, w)...)
+	var output []string
+	// Keep the unwrapped text until it moves to terminal scrollback.
+	limit := min(16, max(2, h-12))
+	if len(t.rows) > limit || e.Command != "" {
+		cut := len(t.lines)
+		keep := 0
+		if e.Command == "" {
+			for cut > 0 {
+				n := len(replyLines(t.lines[cut-1:cut], w))
+				if keep+n > limit/2 {
+					break
+				}
+				keep += n
+				cut--
+			}
+		}
+		output = t.rows[:len(t.rows)-keep]
+		t.rows = t.rows[len(output):]
+		t.lines = t.lines[cut:]
+		if e.Command != "" && len(output) > 0 && output[len(output)-1] != "" {
+			output = append(output, "")
+		}
 	}
 	if e.Result != "" {
 		status := strings.SplitN(e.Result, "\n", 2)[0]
@@ -122,19 +145,11 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 			suffix = ""
 			room = inner(w) - len(label) - 1
 		}
-		lines = append(lines, mark+dim.Render(label+" ")+clip(e.Command, room)+dim.Render(suffix), "")
+		output = append(output, mark+dim.Render(label+" ")+clip(e.Command, room)+dim.Render(suffix), "")
 		t.command = ""
 	}
-	t.rows = append(t.rows, lines...)
-	// Only move stable batches to scrollback. Keep the active block editable.
-	limit := min(16, max(2, h-12))
-	if len(t.rows) > limit || (e.Command != "" && len(t.rows) > 0) {
-		cut := len(t.rows)
-		if e.Command == "" {
-			cut -= limit / 2
-		}
-		printed := strings.Join(t.rows[:cut], "\n")
-		t.rows = append([]string(nil), t.rows[cut:]...)
+	if len(output) > 0 {
+		printed := strings.Join(output, "\n")
 		if printed == "" {
 			printed = " "
 		}

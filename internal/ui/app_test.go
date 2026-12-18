@@ -7,9 +7,30 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"mouse/internal/agent"
 	"mouse/internal/auth"
 )
+
+func TestStreamResize(t *testing.T) {
+	m, err := New(t.TempDir(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.popup = menu{}
+	m.turn = &active{start: time.Now()}
+	const answer = "Before you run the tests, save your changes."
+	m.Update(agent.Event{Delta: answer + "\nNext"})
+	m.Update(tea.PasteMsg{Content: "draft"})
+	for _, width := range []int{28, 96, 42, 80} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		view := m.View().Content
+		if lipgloss.Width(view) >= width || !strings.Contains(view, "draft") ||
+			!strings.Contains(view, "Next") || strings.Contains(view, answer) != (width >= len(answer)+3) {
+			t.Fatalf("at %d columns: %q", width, view)
+		}
+	}
+}
 
 func TestNavigation(t *testing.T) {
 	m, e := New(t.TempDir(), "workspace")
