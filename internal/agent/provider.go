@@ -17,11 +17,12 @@ import (
 )
 
 type Provider struct {
-	Name, Model string
-	Store       auth.Store
+	Name, Model, Effort string
+	Store               auth.Store
 }
 type Model struct {
 	ID, Label string
+	Efforts   []string
 	Context   int
 }
 type object = map[string]any
@@ -101,14 +102,21 @@ func (p Provider) Models(ctx context.Context, key string) ([]Model, error) {
 	defer b.Close()
 	var list struct {
 		Data []struct {
-			ID      string
-			Context int      `json:"context_length"`
-			Params  []string `json:"supported_parameters"`
+			ID        string
+			Context   int      `json:"context_length"`
+			Params    []string `json:"supported_parameters"`
+			Reasoning struct {
+				Efforts   json.RawMessage `json:"supported_efforts"`
+				Mandatory bool            `json:"mandatory"`
+			} `json:"reasoning"`
 		}
 		Models []struct {
 			Slug, Visibility string
-			Label            string `json:"display_name"`
-			Context          int    `json:"context_window"`
+			Levels           []struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
+			Label   string `json:"display_name"`
+			Context int    `json:"context_window"`
 		}
 	}
 	if e = json.NewDecoder(io.LimitReader(b, 16<<20)).Decode(&list); e != nil {
@@ -117,18 +125,42 @@ func (p Provider) Models(ctx context.Context, key string) ([]Model, error) {
 	var models []Model
 	for _, m := range list.Data {
 		if m.ID != "" && slices.Contains(m.Params, "tools") {
-			models = append(models, Model{m.ID, m.ID, m.Context})
+			var supported []string
+			if string(m.Reasoning.Efforts) == "null" {
+				supported = effortLevels
+			} else if len(m.Reasoning.Efforts) > 0 {
+				if json.Unmarshal(m.Reasoning.Efforts, &supported) != nil {
+					supported = nil
+				}
+			}
+			models = append(models, Model{ID: m.ID, Label: m.ID, Context: m.Context, Efforts: orderedEfforts(supported, m.Reasoning.Mandatory)})
 		}
 	}
 	for _, m := range list.Models {
 		if m.Visibility == "list" && m.Slug != "" {
-			models = append(models, Model{m.Slug, m.Label, m.Context})
+			var supported []string
+			for _, level := range m.Levels {
+				supported = append(supported, level.Effort)
+			}
+			models = append(models, Model{ID: m.Slug, Label: m.Label, Context: m.Context, Efforts: orderedEfforts(supported, false)})
 		}
 	}
 	if len(models) == 0 {
 		return nil, errors.New("no available models with tool support")
 	}
 	return models, nil
+}
+
+var effortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+func orderedEfforts(supported []string, mandatory bool) []string {
+	var out []string
+	for _, level := range effortLevels {
+		if (level != "none" || !mandatory) && slices.Contains(supported, level) {
+			out = append(out, level)
+		}
+	}
+	return out
 }
 
 func stream(r io.Reader, consume func([]byte) error) error {
