@@ -24,7 +24,12 @@ func (p Provider) Complete(ctx context.Context, h []Message, emit func(string)) 
 		return Message{}, Usage{}, err
 	}
 	defer r.Close()
+	stop := context.AfterFunc(ctx, func() { r.Close() })
+	defer stop()
 	msg, u, err := parse(r, emit)
+	if ctx.Err() != nil {
+		return Message{}, u, ctx.Err()
+	}
 	if err == nil && strings.TrimSpace(msg.Text) == "" && len(msg.Calls) == 0 {
 		err = errors.New("empty model reply")
 	}

@@ -53,6 +53,9 @@ func startTurn(a account, prompt string) (*active, tea.Cmd) {
 }
 
 func (t *active) receive(e agent.Event, w int) tea.Cmd {
+	if t.stopping {
+		return t.wait
+	}
 	if e.Approval != nil {
 		t.approval = e.Approval
 	}
