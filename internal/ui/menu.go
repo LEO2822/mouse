@@ -1,0 +1,124 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"mouse/internal/agent"
+	"mouse/internal/auth"
+)
+
+const (
+	providers = "Choose a provider"
+	models    = "Models"
+	modes     = "Permissions"
+	commands  = "Commands"
+	confirm   = "Allow full access?"
+)
+
+type option struct{ id, label, hint string }
+type menu struct {
+	title string
+	items []option
+	pos   int
+}
+
+func providerMenu(first bool) menu {
+	m := menu{title: providers, items: []option{
+		{auth.Router, "OpenRouter", "Use an API key"},
+		{auth.Chat, "Continue with ChatGPT", "Use your plan"},
+	}}
+	if !first {
+		m.items = append(m.items, option{"key", "Change API key", "OpenRouter"}, option{"login", "Sign in again", "ChatGPT"})
+	}
+	return m
+}
+func commandMenu() menu {
+	return menu{title: commands, items: []option{
+		{"/model", "/model", "Choose a model"},
+		{"/provider", "/provider", "Connect or switch accounts"},
+		{"/mode", "/mode", "Change Bash permissions"},
+		{"/new", "/new", "Start a new session"},
+		{"/resume", "/resume", "Load the last session here"},
+		{"/help", "/help", "Keyboard shortcuts"},
+		{"/quit", "/quit", "Close Mouse"},
+	}}
+}
+func modeMenu() menu {
+	return menu{title: modes, items: []option{
+		{agent.Restricted, "Restricted", "Ask before every command"},
+		{agent.Auto, "Auto", "Read-only on macOS, otherwise ask"},
+		{agent.Full, "Full access", "Run without asking"},
+	}}
+}
+func modelMenu(list []agent.Model, current string) menu {
+	m := menu{title: models}
+	for i, v := range list {
+		hint := ""
+		if v.Context > 0 {
+			hint = fmt.Sprintf("%dK context", v.Context/1000)
+		}
+		if v.ID == current {
+			m.pos = i
+			hint += "  ✓"
+		}
+		m.items = append(m.items, option{v.ID, v.Label, hint})
+	}
+	return m
+}
+func (m menu) filter(query string) []option {
+	if query == "" || query == "/" {
+		return m.items
+	}
+	var rows []option
+	for _, row := range m.items {
+		if strings.Contains(strings.ToLower(row.label+" "+row.id), strings.ToLower(query)) {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+func (m *menu) move(by, count int) {
+	if count > 0 {
+		m.pos = (m.pos + by + count) % count
+	}
+}
+func (m menu) render(query string, w, h int) string {
+	rows := m.filter(query)
+	n := min(8, len(rows), max(1, h-9))
+	start := min(max(0, m.pos-n/2), len(rows)-n)
+	end := start + n
+	width := 0
+	for _, o := range rows[start:end] {
+		width = max(width, lipgloss.Width(o.label))
+	}
+	width = min(width, max(8, w-6))
+	rule := dim.Render(strings.Repeat("─", min(78, max(1, w-1))))
+	title := m.title
+	if m.title == models {
+		title += fmt.Sprintf("   %d of %d", min(len(rows), m.pos+1), len(rows))
+	}
+	lines := []string{rule, "  " + dim.Render(title)}
+	if len(rows) == 0 {
+		lines = append(lines, "  No matches")
+	}
+	for i := start; i < end; i++ {
+		row := rows[i]
+		label := clip(row.label, width)
+		hint := ""
+		if row.hint != "" && width+8 < w {
+			hint = strings.Repeat(" ", width-lipgloss.Width(label)+2) + clip(row.hint, w-width-6)
+		}
+		if i == m.pos {
+			lines = append(lines, accent.Render("› ")+bold.Render(label+hint))
+		} else {
+			lines = append(lines, dim.Render("  "+label+hint))
+		}
+	}
+	keys := "↑↓ navigate    enter select    esc back"
+	if m.title == models {
+		keys = "type to filter    " + keys
+	}
+	return strings.Join(append(lines, rule, dim.Render(clip(keys, w-1))), "\n")
+}
