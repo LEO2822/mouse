@@ -102,17 +102,31 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 	}
 	return out
 }
-func (t transcript) live(width int) string {
-	rows := t.preview(width)
-	if len(rows) == 0 {
-		return ""
+func inner(w int) int { return max(1, w-3) }
+
+func question(s string, w int) string {
+	lines := strings.Split(lipgloss.Wrap(clean(s), inner(w), ""), "\n")
+	for i, v := range lines {
+		lines[i] = dim.Render("│ ") + bold.Render(v)
 	}
-	wrapped := strings.Split(lipgloss.Wrap(strings.Join(rows, "\n"), max(1, width), ""), "\n")
-	return strings.Join(wrapped[max(0, len(wrapped)-6):], "\n") + "\n"
+	return strings.Join(lines, "\n")
+}
+
+func replyLines(lines []string, w int) []string {
+	var rows []string
+	for _, line := range lines {
+		for v := range strings.SplitSeq(lipgloss.Wrap(line, inner(w), ""), "\n") {
+			if v != "" {
+				v = "  " + v
+			}
+			rows = append(rows, v)
+		}
+	}
+	return rows
 }
 func usage(in, out int) string {
 	if in+out == 0 {
 		return ""
 	}
-	return fmt.Sprintf("  ↑%d ↓%d", in, out)
+	return fmt.Sprintf(" (↑%d ↓%d)", in, out)
 }

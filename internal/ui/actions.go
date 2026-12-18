@@ -68,9 +68,9 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			for _, msg := range h.Messages() {
 				switch msg.Role {
 				case "user":
-					lines = append(lines, "", bold.Render("│ "+clean(msg.Text)))
+					lines = append(lines, "", question(msg.Text, m.width), "")
 				case "assistant":
-					lines = append(lines, tr.feed(msg.Text, true, m.width)...)
+					lines = append(lines, replyLines(tr.feed(msg.Text, true, inner(m.width)), m.width)...)
 				}
 			}
 			return tea.Println(strings.Join(lines, "\n"))

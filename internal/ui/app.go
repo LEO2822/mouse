@@ -222,6 +222,6 @@ func (m *App) submit() tea.Cmd {
 	}
 	m.prompt.Reset()
 	var cmd tea.Cmd
-	m.turn, cmd = startTurn(m.account, input)
+	m.turn, cmd = startTurn(m.account, input, m.width)
 	return cmd
 }
