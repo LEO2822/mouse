@@ -12,6 +12,7 @@ import (
 const (
 	providers = "Choose a provider"
 	models    = "Models"
+	efforts   = "Reasoning effort"
 	modes     = "Permissions"
 	commands  = "Commands"
 	confirm   = "Allow full access?"
@@ -38,6 +39,7 @@ func providerMenu(first bool) menu {
 func commandMenu() menu {
 	return menu{title: commands, items: []option{
 		{"/model", "/model", "Choose a model"},
+		{"/effort", "/effort", "Change reasoning effort"},
 		{"/provider", "/provider", "Connect or switch accounts"},
 		{"/mode", "/mode", "Change Bash permissions"},
 		{"/new", "/new", "Start a new session"},
@@ -47,6 +49,21 @@ func commandMenu() menu {
 		{"/quit", "/quit", "Close Mouse"},
 	}}
 }
+func effortMenu(levels []string, current string) menu {
+	m := menu{title: efforts, items: []option{{"", "Default", "Let the model decide"}}}
+	labels := map[string]string{"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
+	for _, id := range levels {
+		if label := labels[id]; label != "" {
+			m.items = append(m.items, option{id, label, ""})
+			if id == current {
+				m.pos = len(m.items) - 1
+			}
+		}
+	}
+	m.items[m.pos].hint = "✓ " + m.items[m.pos].hint
+	return m
+}
+
 func modeMenu(current string) menu {
 	m := menu{title: modes, items: []option{
 		{agent.Restricted, "Restricted", "Ask before every command"},

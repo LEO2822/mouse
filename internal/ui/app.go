@@ -20,6 +20,7 @@ type App struct {
 	editor
 	popup            menu
 	selectedProvider string
+	levels           map[string][]string
 	width, height    int
 	notice           string
 	busy             context.CancelFunc
@@ -55,7 +56,11 @@ func (m *App) View() tea.View {
 	if mode == agent.Full {
 		mode = warn.Render(mode)
 	}
-	status := mode + dim.Render(" · "+clip(m.Model, max(4, m.width-len(m.Mode)-5)))
+	effort := ""
+	if m.Effort != "" && m.width > len(m.Mode)+len(m.Effort)+10 {
+		effort = " · " + clean(m.Effort)
+	}
+	status := mode + dim.Render(" · "+clip(m.Model, max(1, m.width-len(m.Mode)-len(effort)-4))+effort)
 	switch {
 	case m.turn != nil && !m.turn.stopping:
 		if time.Now().Before(m.interruptUntil) {
@@ -93,15 +98,31 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case catalog:
 		m.busy()
 		m.busy = nil
-		if errors.Is(v.err, auth.ErrLogin) && v.name == auth.Router && os.Getenv("OPENROUTER_API_KEY") == "" {
+		if m.popup.title == efforts && v.err != nil {
+			m.popup = menu{}
+			if !errors.Is(v.err, context.Canceled) {
+				m.notice = clean(v.err.Error())
+			}
+		} else if errors.Is(v.err, auth.ErrLogin) && v.name == auth.Router && os.Getenv("OPENROUTER_API_KEY") == "" {
 			m.masked = true
 			m.notice = "Enter a valid OpenRouter key"
 		} else if v.err != nil {
 			m.notice = clean(v.err.Error())
 			m.popup = providerMenu(false)
 		} else {
-			m.popup = modelMenu(v.list, m.Model)
-			m.popup.caption = v.name
+			m.levels = make(map[string][]string)
+			for _, model := range v.list {
+				if len(model.Efforts) > 0 {
+					m.levels[model.ID] = model.Efforts
+				}
+			}
+			if m.popup.title == efforts {
+				m.levels = map[string][]string{m.Model: m.levels[m.Model]}
+				m.openEffort()
+			} else {
+				m.popup = modelMenu(v.list, m.Model)
+				m.popup.caption = v.name
+			}
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(v)

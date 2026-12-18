@@ -15,6 +15,7 @@ import (
 
 type config struct {
 	Provider, Model, Mode string
+	Effort                string `json:",omitempty"`
 }
 
 type account struct {
@@ -56,7 +57,7 @@ func (a account) save() error {
 	return auth.Atomic(a.store.Dir, "config.json", data)
 }
 func (a account) provider() agent.Provider {
-	return agent.Provider{Name: a.Provider, Model: a.Model, Store: a.store}
+	return agent.Provider{Name: a.Provider, Model: a.Model, Effort: a.Effort, Store: a.store}
 }
 
 type catalog struct {
