@@ -1,0 +1,45 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"mouse/internal/agent"
+)
+
+func TestActivity(t *testing.T) {
+	start := time.Now()
+	a := active{start: start, inputBytes: 14}
+	check := func(seconds int, expected string) {
+		t.Helper()
+		now := start.Add(time.Duration(seconds) * time.Second)
+		got := sgr.ReplaceAllString(a.status(80, now), "")
+		if got != "• "+expected {
+			t.Fatalf("got %q, want %q", got, expected)
+		}
+		blink := sgr.ReplaceAllString(a.status(80, now.Add(500*time.Millisecond)), "")
+		if strings.TrimLeft(blink, "• ") != expected || (a.approval == nil && blink == got) {
+			t.Fatal(blink)
+		}
+		for w := 18; w <= 80; w++ {
+			if lipgloss.Width(a.status(w, now)) >= w {
+				t.Fatalf("overflow at %d", w)
+			}
+		}
+	}
+	check(0, "Thinking (0s) (↑~4 ↓0)")
+	a.receive(agent.Event{Delta: "hello"}, 80, 24)
+	check(1, "Generating (1s) (↑~4 ↓~2)")
+	a.receive(agent.Event{Usage: agent.Usage{In: 30, Out: 12}}, 80, 24)
+	a.receive(agent.Event{Command: "pwd", Approval: make(chan bool)}, 80, 24)
+	check(2, "Asking (2s) (↑30 ↓12)")
+	a.approval = nil
+	a.receive(agent.Event{Command: "pwd"}, 80, 24)
+	check(3, "Running (3s) (↑30 ↓12) · pwd")
+	a.receive(agent.Event{Command: "pwd", Result: "exit 0\n/", Ran: true}, 80, 24)
+	check(4, "Thinking (4s) (↑~32 ↓12)")
+	a.receive(agent.Event{Delta: "OK"}, 80, 24)
+	check(65, "Generating (1m05s) (↑~32 ↓~13)")
+}

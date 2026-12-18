@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"mouse/internal/agent"
 )
 
@@ -18,23 +17,25 @@ type finished struct {
 }
 type pulse struct{ start time.Time }
 type active struct {
-	cancel   context.CancelFunc
-	events   chan tea.Msg
-	start    time.Time
-	text     transcript
-	lines    []string
-	rows     []string
-	next     tea.Msg
-	command  string
-	calls    []call
-	approval chan bool
-	usage    agent.Usage
-	stopping bool
+	cancel                  context.CancelFunc
+	events                  chan tea.Msg
+	start                   time.Time
+	text                    transcript
+	lines                   []string
+	rows                    []string
+	next                    tea.Msg
+	command                 string
+	calls                   []call
+	approval                chan bool
+	usage                   agent.Usage
+	inputBytes, outputBytes int
+	generating              bool
+	stopping                bool
 }
 
 func (t *active) tick() tea.Cmd {
 	start := t.start
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return pulse{start} })
+	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
 }
 
 // Only one wait command is active. Keep tool and completion events in order.
@@ -71,7 +72,7 @@ func (t *active) wait() tea.Msg {
 
 func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now()}
+	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
 	history := a.history.Messages()
 	launch := func() tea.Msg {
 		go func() {
@@ -97,9 +98,20 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	}
 	if e.Command != "" {
 		t.command = e.Command
+		t.generating = false
 	}
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
+		t.inputBytes, t.outputBytes = 0, 0
+	}
+	if e.Result != "" {
+		t.inputBytes += len(e.Result)
+	}
+	if e.Delta != "" {
+		t.outputBytes += len(e.Delta)
+		if strings.TrimSpace(e.Delta) != "" {
+			t.generating = true
+		}
 	}
 	if len(t.calls) > 0 {
 		e.Delta = strings.TrimLeft(e.Delta, "\r\n")
@@ -154,7 +166,11 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	t.cancel()
 	lines := append(t.rows, replyLines(t.text.feed("", true, inner(w)), w)...)
 	lines = t.flushCalls(lines, w)
-	summary := fmt.Sprintf("%.1fs", time.Since(t.start).Seconds()) + usage(f.turn.Usage.In, f.turn.Usage.Out)
+	counts := usage(f.turn.Usage.In, f.turn.Usage.Out)
+	if counts == "" || t.stopping || f.err != nil {
+		counts = t.counts()
+	}
+	summary := duration(time.Since(t.start)) + counts
 	if f.turn.Runs > 0 {
 		noun := "command"
 		if f.turn.Runs != 1 {
@@ -187,7 +203,7 @@ func (t *active) display(w, h int) string {
 			label = "Too long to review. Resize or press n to deny."
 			command = clip(command, w-5)
 		}
-		parts := []string{"  " + warn.Render("Run outside the sandbox?")}
+		parts := []string{t.status(w, time.Now()), "  " + warn.Render("Run outside the sandbox?")}
 		for len(command) > 0 {
 			n := min(inner(w), len(command))
 			parts = append(parts, "  "+bold.Render(command[:n]))
@@ -195,26 +211,14 @@ func (t *active) display(w, h int) string {
 		}
 		return strings.Join(parts, "\n") + "\n  " + dim.Render(label) + "\n"
 	}
-	elapsed := time.Since(t.start)
-	state := "Generating"
-	if t.command != "" {
-		state = "Working"
-	}
-	if t.stopping {
-		state = "Stopping"
-	}
 	rows := append([]string(nil), t.rows...)
 	rows = append(rows, replyLines(t.text.preview(inner(w)), w)...)
 	body := ""
-	if row := t.callRow(w); row != "" {
+	if row := t.callRow(w); row != "" && t.command == "" {
 		body = row + "\n\n"
 	}
 	if len(rows) > 0 {
 		body = strings.Join(rows[max(0, len(rows)-max(1, h-11)):], "\n") + "\n\n"
 	}
-	info := fmt.Sprintf("%s (%ds)%s", state, int(elapsed.Seconds()), usage(t.usage.In, t.usage.Out))
-	if lipgloss.Width(info)+16 < w {
-		info += "  ·  esc stop"
-	}
-	return body + "  " + dim.Render(clip(info, inner(w))) + "\n"
+	return body + t.status(w, time.Now()) + "\n"
 }
