@@ -167,7 +167,11 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 
 func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 	t.cancel()
-	lines := append(t.rows, replyLines(t.text.feed("", true, inner(w)), w)...)
+	tail := t.tail
+	if !t.stopping && f.err == nil {
+		tail = replyLines(t.text.feed("", true, inner(w)), w)
+	}
+	lines := append(t.rows, tail...)
 	lines = t.flushCalls(lines, w)
 	counts := usage(f.turn.Usage.In, f.turn.Usage.Out)
 	if counts == "" || t.stopping || f.err != nil {
