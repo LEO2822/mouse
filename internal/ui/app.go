@@ -95,6 +95,13 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turn.rows = replyLines(m.turn.lines, m.width)
 			m.turn.prepareTail(m.width)
 		}
+	case copied:
+		if v.err != nil {
+			m.notice = "Clipboard unavailable"
+		} else {
+			m.notice = "Copied last reply"
+		}
+		return m, nil
 	case catalog:
 		m.busy()
 		m.busy = nil

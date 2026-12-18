@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -21,5 +22,38 @@ func TestClearKeepsHistory(t *testing.T) {
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil || cmd() != tea.ClearScreen() || len(m.prompts.items) != 1 || len(m.history.Messages()) != 1 || m.prompt.Value() != "" {
 		t.Fatal("clear must only change the visible screen")
+	}
+}
+
+func TestCopyReply(t *testing.T) {
+	m, err := New(t.TempDir(), "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.choose(commands, option{id: "/copy"}) != nil || m.notice == "" {
+		t.Fatal("copied empty history")
+	}
+	const md = "**hello**\n\n`test`"
+	turn := agent.Turn{Messages: []agent.Message{{Role: "tool", Text: "output"}, {Role: "assistant", Text: md}}}
+	if err = m.history.Append(turn); err != nil {
+		t.Fatal(err)
+	}
+	m.choose(commands, option{id: "/new"})
+	if m.history.LastReply() != "" {
+		t.Fatal("leaked previous reply")
+	}
+	m.choose(commands, option{id: "/resume"})
+	if err = m.history.Append(agent.Turn{Compacted: true, Messages: []agent.Message{{Role: "assistant", Text: "summary"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	cmd := m.copyReply(func(s string) error { got = s; return nil })
+	m.Update(cmd())
+	if got != md || m.notice != "Copied last reply" {
+		t.Fatal(got, m.notice)
+	}
+	m.Update(m.copyReply(func(string) error { return errors.New("unavailable") })())
+	if m.notice != "Clipboard unavailable" {
+		t.Fatal(m.notice)
 	}
 }

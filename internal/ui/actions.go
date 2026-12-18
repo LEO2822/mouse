@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/atotto/clipboard"
 	"mouse/internal/agent"
 	"mouse/internal/auth"
 )
@@ -120,6 +121,8 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			var cmd tea.Cmd
 			m.turn, cmd = startTurn(m.account, row.id, m.width)
 			return cmd
+		case "/copy":
+			return m.copyReply(clipboard.WriteAll)
 		case "/clear":
 			return tea.ClearScreen
 		case "/new":
@@ -176,4 +179,15 @@ func (m *App) persist(status string) tea.Cmd {
 		return nil
 	}
 	return tea.Println(note(status, m.width, dim))
+}
+
+type copied struct{ err error }
+
+func (m *App) copyReply(write func(string) error) tea.Cmd {
+	reply := m.history.LastReply()
+	if reply == "" {
+		m.notice = "No reply to copy"
+		return nil
+	}
+	return func() tea.Msg { return copied{write(reply)} }
 }

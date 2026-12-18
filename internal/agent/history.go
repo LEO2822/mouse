@@ -17,8 +17,9 @@ import (
 const historyBytes = 256 << 10
 
 type History struct {
-	path  string
-	turns []record
+	path      string
+	turns     []record
+	lastReply string
 }
 type record struct {
 	messages []Message
@@ -41,9 +42,16 @@ func (h History) Messages() []Message {
 	return m
 }
 
+func (h History) LastReply() string { return h.lastReply }
+
 func (h *History) keep(t Turn, size int) {
 	if t.Compacted {
 		h.turns = nil
+	} else if n := len(t.Messages); n > 0 {
+		last := t.Messages[n-1]
+		if last.Role == "assistant" && len(last.Calls) == 0 && last.Text != "" {
+			h.lastReply = last.Text
+		}
 	}
 	h.turns = append(h.turns, record{t.Messages, size})
 	total := 0
