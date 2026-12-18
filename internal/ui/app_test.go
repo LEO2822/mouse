@@ -60,4 +60,9 @@ func TestNavigation(t *testing.T) {
 	if m.prompt.Value() != "my next prompt" {
 		t.Fatal("lost draft after interruption")
 	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
+	typeText("second line")
+	if m.prompt.Value() != "my next prompt\nsecond line" {
+		t.Fatal(m.prompt.Value())
+	}
 }

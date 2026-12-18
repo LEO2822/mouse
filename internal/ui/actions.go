@@ -83,8 +83,11 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			m.popup = menu{title: confirm, items: []option{{"no", "Cancel", "Keep current permissions"}, {"yes", "Allow for this session", "Unrestricted Bash"}}}
 			return nil
 		}
+		if m.Mode == row.id {
+			return nil
+		}
 		m.Mode = row.id
-		return m.persist("Permissions  ·  " + m.Mode)
+		return m.persist("")
 	case confirm:
 		if row.id == "yes" {
 			m.Mode = agent.Full
@@ -97,5 +100,8 @@ func (m *App) persist(status string) tea.Cmd {
 	if e := m.account.save(); e != nil {
 		m.notice = e.Error()
 	}
-	return tea.Println(mint.Render("✳ ") + dim.Render(clean(status)))
+	if status == "" {
+		return nil
+	}
+	return tea.Println("\n  " + dim.Render(clean(status)))
 }
