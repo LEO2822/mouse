@@ -1,0 +1,94 @@
+# Mouse
+
+A terminal coding assistant written in Go. Bash is its only tool.
+
+## Start
+
+From the Mouse folder on macOS, run `./mouse`. To build from source, use Go 1.27.5 or newer.
+
+```sh
+go build -trimpath -ldflags="-s -w" -o mouse .
+./mouse
+```
+
+Run the executable from the project you want to work on. Each Bash command starts in that directory.
+
+1. Select **OpenRouter** or **Continue with ChatGPT**.
+2. Paste a key into the masked field or complete the browser sign-in.
+3. Type to filter models. Press ↑ or ↓ to select one, then Enter.
+4. Try “Use Bash to show the working directory.”
+
+OpenRouter also reads `OPENROUTER_API_KEY`. This takes priority over the saved key.
+ChatGPT requires an eligible account with plan usage enabled. [Check availability](https://developers.openai.com/siwc/token-sharing-open-source).
+
+## Working in the terminal
+
+```text
+Your prompt  ->  model  ->  reply
+                   |  ^
+           command |  | result
+                   v  |
+               permission check
+                   |
+                  Bash
+```
+
+Type while the reply streams. The next draft stays in the prompt until you send it.
+Only one request runs at a time. Completed lines stay in terminal scrollback.
+
+| Key or command | Action |
+| --- | --- |
+| Enter | Send a prompt or choose a menu item |
+| Alt+Enter | Insert a new line |
+| Esc | Stop a turn, close a menu or clear the draft |
+| Ctrl+C | Stop a turn or exit when idle |
+| / | Filter available commands |
+| /provider | Switch providers, replace a key or sign in again |
+| /model | Load and search the provider’s model list |
+| /mode | Change Bash permissions |
+| /new | Start fresh without deleting saved sessions |
+| /resume | Load the latest session for this folder and provider |
+| /help | Show shortcuts |
+| /quit | Exit |
+
+## Bash permissions
+
+| Mode | Behavior |
+| --- | --- |
+| Restricted (default) | Review every command. Ctrl+Y runs it once with your user permissions. N or Enter denies it. |
+| Auto | On macOS, try a read-only sandbox first. If unavailable, ask for approval. |
+| Full access | Run commands as your user without asking. This resets on restart. |
+
+Auto uses macOS `sandbox-exec`. It permits reading the workspace and system resources, and limits writes and network access.
+A permission error can trigger a request to retry the entire command outside the sandbox.
+Use Restricted in sensitive folders. Approving a command permits access beyond the project folder.
+
+Bash runs noninteractively with a two-minute timeout. Mouse sends up to 32 KiB of combined output per command to the selected model.
+A turn allows up to 16 model requests and 32 executed commands.
+
+## Local data
+
+On macOS, Mouse uses `~/Library/Application Support/mouse`.
+On Linux, it uses the user configuration directory under `mouse`. Linux support requires Bash, a desktop keyring and a browser. It has no Auto sandbox.
+
+- The system keyring holds the API key and the encryption key for the ChatGPT session.
+- The encrypted session is stored in `account.enc`. Settings live in `config.json`.
+- Local JSONL history in `sessions/` contains prompts, replies, commands and command output in plain text. It can contain secrets.
+- Mouse keeps the newest complete turns that fit within 256 KiB. An oversized turn stays on disk and drops out of model context.
+- Switching providers starts a fresh session. Switching models within a provider keeps the conversation.
+
+## Verify
+
+```sh
+gofmt -l .
+go vet ./...
+go test -race ./...
+```
+
+The sign-in test uses a local callback and simulated credentials. The isolation test uses temporary files.
+For an interactive test with simulated replies, run the test binary in your terminal.
+
+```sh
+go test -c -o ./dist/mouse-ui.test ./internal/ui
+MOUSE_TEST_TERMINAL=1 ./dist/mouse-ui.test -test.run '^TestLive$'
+```
