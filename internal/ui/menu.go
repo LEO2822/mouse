@@ -46,12 +46,19 @@ func commandMenu() menu {
 		{"/quit", "/quit", "Close Mouse"},
 	}}
 }
-func modeMenu() menu {
-	return menu{title: modes, items: []option{
+func modeMenu(current string) menu {
+	m := menu{title: modes, items: []option{
 		{agent.Restricted, "Restricted", "Ask before every command"},
 		{agent.Auto, "Auto", "Read-only on macOS, otherwise ask"},
 		{agent.Full, "Full access", "Run without asking"},
 	}}
+	for i, row := range m.items {
+		if row.id == current {
+			m.pos = i
+			m.items[i].label += " ✓"
+		}
+	}
+	return m
 }
 func modelMenu(list []agent.Model, current string) menu {
 	m := menu{title: models}

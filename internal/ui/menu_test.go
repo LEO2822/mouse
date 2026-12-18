@@ -35,3 +35,18 @@ func TestFilterPreservesMenuBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveModeAndNotices(t *testing.T) {
+	for _, mode := range []string{agent.Auto, agent.Restricted, agent.Full} {
+		m := modeMenu(mode)
+		if m.items[m.pos].id != mode || strings.Count(m.render("", 40, 18), "✓") != 1 {
+			t.Fatal(m)
+		}
+	}
+	message := note("This message should wrap on a small terminal", 22, dim)
+	for _, line := range strings.Split(strings.TrimPrefix(message, "\n"), "\n") {
+		if !strings.HasPrefix(line, "  ") || lipgloss.Width(line) >= 22 {
+			t.Fatalf("bad notice spacing %q", line)
+		}
+	}
+}

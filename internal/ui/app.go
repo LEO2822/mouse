@@ -46,7 +46,7 @@ func (m *App) View() tea.View {
 		above = m.turn.display(m.width, m.height) + "\n"
 	}
 	if m.notice != "" {
-		above += warn.Render(clip(m.notice, m.width-1)) + "\n"
+		above += "  " + warn.Render(clip(m.notice, inner(m.width))) + "\n"
 	}
 	mode := m.Mode
 	if mode == agent.Full {
@@ -210,7 +210,6 @@ func (m *App) submit() tea.Cmd {
 	if m.popup.title != "" {
 		rows := m.popup.filter(input)
 		if len(rows) == 0 {
-			m.notice = "No match. Press esc to go back."
 			return nil
 		}
 		row := rows[m.popup.pos]
