@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +116,15 @@ func TestBurstPlayback(t *testing.T) {
 	}
 	if got.String() != reply || frames < 2 || frames > 13 {
 		t.Fatalf("%d frames: %q", frames, got.String())
+	}
+}
+
+func TestStopKeepsFormattedPreview(t *testing.T) {
+	a := active{cancel: func() {}, start: time.Now()}
+	a.receive(agent.Event{Delta: "Try **these commands"}, 80, 24)
+	a.stopping = true
+	got := fmt.Sprint(a.finish(finished{}, nil, 80)())
+	if strings.Contains(got, "**") || !strings.Contains(got, "these commands") || !strings.Contains(got, "Stopped") {
+		t.Fatal(got)
 	}
 }

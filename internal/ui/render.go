@@ -56,21 +56,21 @@ func (t *transcript) line(s string, width int) []string {
 		return nil
 	}
 	out := t.flushTable(width)
+	if lang, fence := strings.CutPrefix(s, "```"); fence {
+		t.code = !t.code
+		if lang = strings.TrimSpace(lang); t.code && lang != "" {
+			out = append(out, dim.Render("  "+lang))
+		}
+		return out
+	}
 	return append(out, t.format(s, false, width))
 }
 
-func (t *transcript) format(s string, partial bool, width int) string {
+func (t transcript) format(s string, partial bool, width int) string {
 	if partial && (s == "`" || s == "``" || strings.HasPrefix(s, "```")) {
 		return ""
 	}
-	if strings.HasPrefix(s, "```") {
-		t.code = !t.code
-		if t.code {
-			s = dim.Render("  " + strings.TrimSpace(s[3:]))
-		} else {
-			s = ""
-		}
-	} else if t.code {
+	if t.code {
 		s = "  " + s
 	} else if len(s) >= 3 && (s[0] == '-' || s[0] == '*' || s[0] == '_') && strings.Trim(s, s[:1]) == "" {
 		if partial && s[0] != '-' {

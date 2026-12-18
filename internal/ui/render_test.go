@@ -60,3 +60,11 @@ func TestLongStyledParagraph(t *testing.T) {
 		t.Fatal("resize lost style")
 	}
 }
+
+func TestFenceSpacing(t *testing.T) {
+	var tr transcript
+	rows := tr.feed("Before\n\n```\nfoo **bar**\n```\n\nAfter", true, 50)
+	if got := strings.Join(rows, "\n"); got != "Before\n\n  foo **bar**\n\nAfter" {
+		t.Fatal(got)
+	}
+}
