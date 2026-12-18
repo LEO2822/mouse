@@ -10,6 +10,10 @@ import (
 )
 
 func (p Provider) Complete(ctx context.Context, h []Message, send func(Event)) (Message, Usage, error) {
+	return p.complete(ctx, h, send, false)
+}
+
+func (p Provider) complete(ctx context.Context, h []Message, send func(Event), compact bool) (Message, Usage, error) {
 	key, err := p.Store.Token(ctx, p.Name)
 	if err != nil {
 		return Message{}, Usage{}, err
@@ -19,7 +23,16 @@ func (p Provider) Complete(ctx context.Context, h []Message, send func(Event)) (
 	if p.Name == auth.Chat {
 		path, build, parse = "/responses", chatBody, chatStream
 	}
-	r, err := p.openStream(ctx, path, key, build(p.Model, h), send)
+	body := build(p.Model, h)
+	if compact {
+		delete(body, "tools")
+		if p.Name == auth.Chat {
+			body["instructions"] = summaryPrompt
+		} else {
+			body["messages"].([]object)[0]["content"] = summaryPrompt
+		}
+	}
+	r, err := p.openStream(ctx, path, key, body, send)
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
