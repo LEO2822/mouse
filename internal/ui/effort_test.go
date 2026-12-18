@@ -92,3 +92,47 @@ func TestEffortMenuShowsNewLevels(t *testing.T) {
 		t.Fatal(m.items, m.pos)
 	}
 }
+
+func TestEffortByProviderAndModel(t *testing.T) {
+	root := t.TempDir()
+	reopen := func() *App {
+		m, err := New(root, "dir")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := reopen()
+	selectID := func(provider, model string, levels ...string) {
+		m.selectedProvider = provider
+		m.levels = map[string][]string{model: levels}
+		m.choose(models, option{id: model})
+	}
+	selectID(auth.Router, "one", "ultra")
+	m.choose(efforts, option{id: "ultra"})
+	selectID(auth.Chat, "one", "ultra", "low")
+	if m.Effort != "" {
+		t.Fatal("crossed providers")
+	}
+	m.choose(efforts, option{id: "low"})
+	selectID(auth.Chat, "two", "low")
+	m = reopen()
+	selectID(auth.Router, "one", "ultra")
+	if m.Effort != "ultra" {
+		t.Fatal(m.config)
+	}
+	selectID(auth.Chat, "one", "low")
+	if m.Effort != "low" {
+		t.Fatal(m.config)
+	}
+	m.choose(efforts, option{})
+	m = reopen()
+	selectID(auth.Chat, "one", "low")
+	if m.Effort != "" {
+		t.Fatal("default did not stick")
+	}
+	selectID(auth.Router, "one", "low")
+	if m.Effort != "" {
+		t.Fatal("sent a removed effort")
+	}
+}
