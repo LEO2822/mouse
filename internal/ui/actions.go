@@ -53,6 +53,14 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			}
 		case "/mode":
 			m.popup = modeMenu(m.Mode)
+		case "/compact":
+			if len(m.history.Messages()) == 0 {
+				m.notice = "No history to compact"
+				return nil
+			}
+			var cmd tea.Cmd
+			m.turn, cmd = startTurn(m.account, row.id, m.width)
+			return cmd
 		case "/new":
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
 			return tea.Println(note("New session", m.width, dim))

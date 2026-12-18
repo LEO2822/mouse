@@ -46,3 +46,32 @@ func TestActivity(t *testing.T) {
 	a.receive(agent.Event{Delta: "OK"}, 80, 24)
 	check(65, "Generating (1m05s) (↑~32 ↓~13)")
 }
+
+func TestCompacting(t *testing.T) {
+	m, err := New(t.TempDir(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.popup = menu{}
+	action := option{id: "/compact"}
+	if cmd := m.choose(commands, action); cmd != nil || m.turn != nil {
+		t.Fatal("contacted model with no history")
+	}
+	if err = m.history.Append(agent.Turn{Messages: []agent.Message{{Role: "user", Text: "previous"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := m.choose(commands, action); cmd == nil {
+		t.Fatal("missing command")
+	}
+	a := m.turn
+	a.receive(agent.Event{Delta: "summary text"}, 80, 24)
+	s := sgr.ReplaceAllString(a.display(80, 24), "")
+	if !strings.Contains(s, "Compacting") || strings.Contains(s, "summary text") || !strings.Contains(s, "↑~2 ↓~3") {
+		t.Fatal(s)
+	}
+	a.stopping = true
+	a.finish(finished{turn: agent.Turn{Compacted: true}}, &m.history, 80)
+	if len(m.history.Messages()) != 1 || m.history.Messages()[0].Text != "previous" {
+		t.Fatal("cancellation changed history")
+	}
+}
