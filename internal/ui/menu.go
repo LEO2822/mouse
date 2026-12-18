@@ -19,11 +19,17 @@ const (
 )
 
 type option struct{ id, label, hint string }
+type modelChoice struct {
+	picker menu
+	query  string
+	model  option
+}
 type menu struct {
 	title   string
 	caption string
 	items   []option
 	pos     int
+	parent  *modelChoice
 }
 
 func providerMenu(first bool) menu {
@@ -85,6 +91,9 @@ func modelMenu(list []agent.Model, current string) menu {
 		if v.Context > 0 {
 			hint = fmt.Sprintf("%dK context", v.Context/1000)
 		}
+		if len(v.Efforts) > 0 {
+			hint = strings.TrimSpace(hint + "  → effort")
+		}
 		if v.ID == current {
 			m.pos = i
 			hint += "  ✓"
@@ -129,6 +138,9 @@ func (m menu) render(query string, w, h int) string {
 	}
 	rule := lipgloss.NewStyle().Foreground(lipgloss.Color("238")).Render(strings.Repeat("─", max(1, w-1)))
 	title := m.title
+	if m.parent != nil {
+		title += " · " + m.parent.model.label
+	}
 	if m.title == models {
 		if m.caption != "" {
 			title += " · " + m.caption
@@ -161,6 +173,8 @@ func (m menu) render(query string, w, h int) string {
 	keys := "↑↓ navigate    enter use    esc close"
 	if m.title == models {
 		keys = "type to filter    " + keys
+	} else if m.parent != nil {
+		keys = "↑↓ move   ← back   enter use   esc back"
 	}
 	if len([]rune(keys)) >= w {
 		keys = "↑↓ move  ↵ use  esc back"

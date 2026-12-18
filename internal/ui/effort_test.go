@@ -57,3 +57,31 @@ func TestSelectEffort(t *testing.T) {
 		t.Fatal("unsupported model", m.config, m.popup, m.notice)
 	}
 }
+
+func TestEffortFromFilteredModelPicker(t *testing.T) {
+	m, err := New(t.TempDir(), "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Provider, m.Model = auth.Chat, "old"
+	m.selectedProvider = auth.Router
+	m.busy = func() {}
+	m.Update(catalog{name: auth.Router, list: []agent.Model{{ID: "first", Label: "First"}, {ID: "two", Label: "Second", Efforts: []string{"low", "high"}}}})
+	press := func(code rune) { m.Update(tea.KeyPressMsg{Code: code}) }
+	m.Update(tea.PasteMsg{Content: "sec"})
+	press(tea.KeyRight)
+	if m.popup.title != efforts || m.Model != "old" || m.Provider != auth.Chat {
+		t.Fatal(m.popup, m.config)
+	}
+	press(tea.KeyDown)
+	press(tea.KeyEsc)
+	if m.prompt.Value() != "sec" || m.popup.title != models || m.Model != "old" || m.Effort != "" {
+		t.Fatal(m.popup, m.config)
+	}
+	press(tea.KeyRight)
+	press(tea.KeyUp)
+	press(tea.KeyEnter)
+	if m.Model != "two" || m.Provider != auth.Router || m.Effort != "high" {
+		t.Fatal(m.config)
+	}
+}

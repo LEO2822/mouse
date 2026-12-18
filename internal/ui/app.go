@@ -205,7 +205,18 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	}
+	if m.popup.parent != nil && (key == "esc" || key == "left" && m.prompt.Value() == "") {
+		parent := m.popup.parent
+		m.popup = parent.picker
+		m.prompt.SetValue(parent.query)
+		return nil
+	}
 	switch key {
+	case "right":
+		if m.popup.title == models && m.prompt.Column() == len([]rune(m.prompt.Value())) {
+			m.pickModelEffort()
+			return nil
+		}
 	case "ctrl+c", "ctrl+d":
 		if m.turn == nil {
 			return tea.Quit
@@ -268,9 +279,13 @@ func (m *App) submit() tea.Cmd {
 		}
 		row := rows[m.popup.pos]
 		title := m.popup.title
+		parent := m.popup.parent
 		m.popup = menu{}
 		m.prompts.reset()
 		m.prompt.Reset()
+		if parent != nil {
+			return m.selectModel(parent.model, row.id)
+		}
 		return m.choose(title, row)
 	}
 	if strings.TrimSpace(input) == "" {

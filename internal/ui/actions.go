@@ -29,6 +29,39 @@ func (m *App) openEffort() {
 	m.popup = effortMenu(levels, m.Effort)
 }
 
+func (m *App) pickModelEffort() {
+	query := m.prompt.Value()
+	rows := m.popup.filter(query)
+	if m.popup.pos >= len(rows) {
+		return
+	}
+	row := rows[m.popup.pos]
+	levels := m.levels[row.id]
+	if len(levels) == 0 {
+		return
+	}
+	current := ""
+	if m.selectedProvider == m.Provider && m.Model == row.id {
+		current = m.Effort
+	}
+	parent := &modelChoice{m.popup, query, row}
+	m.popup = effortMenu(levels, current)
+	m.popup.parent = parent
+	m.prompt.Reset()
+}
+
+func (m *App) selectModel(row option, level string) tea.Cmd {
+	m.Effort = level
+	if m.Provider != m.selectedProvider {
+		m.Provider = m.selectedProvider
+		m.prompts = promptHistory{}
+		m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
+	}
+	m.Model = row.id
+	m.levels = map[string][]string{m.Model: m.levels[m.Model]}
+	return m.persist("Using " + m.Provider + "  ·  " + row.label)
+}
+
 func (m *App) choose(title string, row option) tea.Cmd {
 	switch title {
 	case providers:
@@ -52,14 +85,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 		if m.Model != row.id || m.Provider != m.selectedProvider || !slices.Contains(m.levels[row.id], m.Effort) {
 			m.Effort = ""
 		}
-		if m.Provider != m.selectedProvider {
-			m.Provider = m.selectedProvider
-			m.prompts = promptHistory{}
-			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
-		}
-		m.Model = row.id
-		m.levels = map[string][]string{m.Model: m.levels[m.Model]}
-		return m.persist("Using " + m.Provider + "  ·  " + row.label)
+		return m.selectModel(row, m.Effort)
 	case commands:
 		switch row.id {
 		case "/quit":
