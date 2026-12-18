@@ -74,6 +74,10 @@ func TestNavigation(t *testing.T) {
 		t.Fatal("lost draft")
 	}
 	key(tea.KeyEsc)
+	if ctx.Err() != nil || !strings.Contains(m.View().Content, "esc again to interrupt") {
+		t.Fatal("first escape must only arm interruption")
+	}
+	key(tea.KeyEsc)
 	if ctx.Err() == nil {
 		t.Fatal("did not stop")
 	}
@@ -85,5 +89,39 @@ func TestNavigation(t *testing.T) {
 	typeText("second line")
 	if m.prompt.Value() != "my next prompt\nsecond line" {
 		t.Fatal(m.prompt.Value())
+	}
+}
+
+func TestInterruptWindow(t *testing.T) {
+	m, err := New(t.TempDir(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.popup = menu{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.turn = &active{cancel: cancel, start: time.Now()}
+	esc := tea.KeyPressMsg{Code: tea.KeyEsc}
+	m.Update(esc)
+	m.interruptUntil = time.Now().Add(-time.Second)
+	m.Update(esc)
+	m.Update(tea.PasteMsg{Content: "draft"})
+	m.Update(esc)
+	if ctx.Err() != nil {
+		t.Fatal("unrelated presses interrupted the turn")
+	}
+	m.turn = nil
+	m.Update(esc)
+	if m.prompt.Value() != "draft" {
+		t.Fatal("lost draft after turn ended")
+	}
+	m.Update(esc)
+	if m.prompt.Value() != "" {
+		t.Fatal("idle escape failed")
+	}
+	m.turn = &active{cancel: cancel, start: time.Now(), approval: make(chan bool, 1)}
+	m.Update(tea.KeyPressMsg{Mod: tea.ModCtrl, Code: 'c'})
+	if ctx.Err() == nil || !m.turn.stopping {
+		t.Fatal("ctrl+c did not cancel")
 	}
 }

@@ -40,7 +40,8 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | --- | --- |
 | Enter | Send a prompt or choose a menu item |
 | Alt+Enter | Insert a new line |
-| Esc | Stop a turn, close a menu or clear the draft |
+| Esc twice | Interrupt an active turn within 1.5 seconds, keeping the next draft |
+| Esc | Close a menu or clear an idle draft |
 | Ctrl+C | Stop a turn or exit when idle |
 | / | Filter available commands |
 | /provider | Switch providers, replace a key or sign in again |
