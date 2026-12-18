@@ -1,0 +1,113 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mouse/internal/auth"
+	"strings"
+)
+
+func (p Provider) Complete(ctx context.Context, h []Message, emit func(string)) (Message, Usage, error) {
+	key, err := p.Store.Token(ctx, p.Name)
+	if err != nil {
+		return Message{}, Usage{}, err
+	}
+	path := "/chat/completions"
+	build, parse := routerBody, routerStream
+	if p.Name == auth.Chat {
+		path, build, parse = "/responses", chatBody, chatStream
+	}
+	r, err := p.request(ctx, path, key, build(p.Model, h))
+	if err != nil {
+		return Message{}, Usage{}, err
+	}
+	defer r.Close()
+	msg, u, err := parse(r, emit)
+	if err == nil && strings.TrimSpace(msg.Text) == "" && len(msg.Calls) == 0 {
+		err = errors.New("empty model reply")
+	}
+	for _, c := range msg.Calls {
+		if c.ID == "" || c.Name != "bash" {
+			return Message{}, u, errors.New("unexpected tool request")
+		}
+	}
+	return msg, u, err
+}
+
+func chatBody(model string, h []Message) object {
+	var input []any
+	for _, m := range h {
+		switch {
+		case m.ResultID != "":
+			input = append(input, object{"type": "function_call_output", "call_id": m.ResultID, "output": m.Text})
+		case len(m.Items) > 0:
+			for _, item := range m.Items {
+				input = append(input, item)
+			}
+		default:
+			input = append(input, object{"role": m.Role, "content": m.Text})
+		}
+	}
+	tool := function()
+	tool["type"] = "function"
+	return object{"model": model, "instructions": instructions, "input": input, "stream": true, "store": false, "include": []string{"reasoning.encrypted_content"}, "tools": []object{{"type": "namespace", "name": "local", "description": "Local shell", "tools": []object{tool}}}}
+}
+
+func chatStream(r io.Reader, emit func(string)) (Message, Usage, error) {
+	m := Message{Role: "assistant"}
+	var u Usage
+	var text strings.Builder
+	done := false
+	err := stream(r, func(data []byte) error {
+		var e struct {
+			Type, Delta string
+			Response    struct {
+				Output []json.RawMessage
+				Usage  struct {
+					In  int `json:"input_tokens"`
+					Out int `json:"output_tokens"`
+				}
+			}
+		}
+		if err := json.Unmarshal(data, &e); err != nil {
+			return err
+		}
+		switch e.Type {
+		case "response.output_text.delta", "response.refusal.delta":
+			text.WriteString(e.Delta)
+			emit(e.Delta)
+		case "error", "response.failed", "response.incomplete":
+			return errors.New("ChatGPT could not finish. Check plan usage and model access")
+		case "response.completed":
+			if done {
+				return errors.New("duplicate completion")
+			}
+			done = true
+			u = Usage{e.Response.Usage.In, e.Response.Usage.Out}
+			m.Items = e.Response.Output
+			for _, raw := range m.Items {
+				var item struct {
+					Type, Name, Arguments, Namespace string
+					ID                               string `json:"call_id"`
+				}
+				if err := json.Unmarshal(raw, &item); err != nil {
+					return err
+				}
+				if item.Type == "function_call" {
+					if item.Namespace != "" && item.Namespace != "local" {
+						return errors.New("unexpected tool namespace")
+					}
+					m.Calls = append(m.Calls, Call{item.ID, item.Name, item.Arguments})
+				}
+			}
+		}
+		return nil
+	})
+	if err == nil && !done {
+		err = io.ErrUnexpectedEOF
+	}
+	m.Text = text.String()
+	return m, u, err
+}
