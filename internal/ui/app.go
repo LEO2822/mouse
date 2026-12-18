@@ -88,7 +88,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.turn.tick()
 		}
 	case agent.Event:
-		return m, m.turn.receive(v, m.width)
+		return m, m.turn.receive(v, m.width, m.height)
 	case finished:
 		cmd := m.turn.finish(v, &m.history, m.width)
 		m.turn = nil
