@@ -8,9 +8,10 @@ import (
 )
 
 type editor struct {
-	prompt textarea.Model
-	secret textinput.Model
-	masked bool
+	prompt  textarea.Model
+	prompts promptHistory
+	secret  textinput.Model
+	masked  bool
 }
 
 func newEditor() editor {

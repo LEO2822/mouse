@@ -35,6 +35,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 	case models:
 		if m.Provider != m.selectedProvider {
 			m.Provider = m.selectedProvider
+			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
 		}
 		m.Model = row.id
@@ -62,6 +63,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			m.turn, cmd = startTurn(m.account, row.id, m.width)
 			return cmd
 		case "/new":
+			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
 			return tea.Println(note("New session", m.width, dim))
 		case "/resume":
@@ -84,7 +86,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			return tea.Println(strings.Join(lines, "\n"))
 		case "/help":
 			m.popup = commandMenu()
-			return tea.Println(note("enter send   alt+enter newline   esc twice to stop   ctrl+c stop or exit", m.width, dim))
+			return tea.Println(note("enter send   alt+enter newline   ↑↓ prompt history\nesc twice to stop   ctrl+c stop or exit", m.width, dim))
 		}
 	case modes:
 		if row.id == agent.Full {
