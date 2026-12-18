@@ -44,6 +44,7 @@ func clip(s string, width int) string {
 const maxPartialBytes = 8 << 10
 
 type transcript struct {
+	comment  bool
 	fence    string
 	language string
 	partial  string
@@ -65,7 +66,7 @@ func (t *transcript) boundary(s string) bool {
 		if !strings.HasPrefix(mark, t.fence) || strings.TrimSpace(rest) != "" {
 			return false
 		}
-		t.fence, t.language = "", ""
+		t.fence, t.language, t.comment = "", "", false
 		return true
 	}
 	if mark[0] == '`' && strings.Contains(rest, "`") {
@@ -94,7 +95,7 @@ func (t *transcript) line(s string, width int) []string {
 	return append(out, t.format(s, false, width))
 }
 
-func (t transcript) format(s string, partial bool, width int) string {
+func (t *transcript) format(s string, partial bool, width int) string {
 	if partial {
 		mark := strings.TrimLeft(s, " ")
 		if t.boundary(s) || mark == "`" || mark == "``" || mark == "~" || mark == "~~" {
@@ -102,7 +103,7 @@ func (t transcript) format(s string, partial bool, width int) string {
 		}
 	}
 	if t.fence != "" {
-		s = "  " + s
+		s = "  " + t.highlight(s)
 	} else if len(s) >= 3 && (s[0] == '-' || s[0] == '*' || s[0] == '_') && strings.Trim(s, s[:1]) == "" {
 		if partial && s[0] != '-' {
 			return ""
