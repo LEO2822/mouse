@@ -2,12 +2,46 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"io"
-	"mouse/internal/auth"
 	"net/http"
 	"strings"
 	"testing"
+
+	"mouse/internal/auth"
 )
+
+func TestSystemPrompt(t *testing.T) {
+	history := []Message{
+		{Role: "user", Text: "Where am I?"},
+		{Role: "assistant", Calls: []Call{{ID: "id", Name: "bash", Args: `{"command":"pwd"}`}}},
+		{Role: "tool", ResultID: "id", Text: "/project"},
+	}
+	if strings.TrimSpace(instructions) == "" {
+		t.Fatal("empty system prompt")
+	}
+	for _, h := range [][]Message{history[:1], history} {
+		router := routerBody("test", h)
+		chat := chatBody("test", h)
+		messages := router["messages"].([]object)
+		if messages[0]["role"] != "system" || messages[0]["content"] != instructions {
+			t.Fatal("missing initial system message")
+		}
+		if chat["instructions"] != instructions {
+			t.Fatal("missing response instructions")
+		}
+		encoded, err := json.Marshal(instructions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, body := range []object{router, chat} {
+			payload, err := json.Marshal(body)
+			if err != nil || strings.Count(string(payload), string(encoded)) != 1 {
+				t.Fatalf("expected one copy of the prompt in the request, marshal error: %v", err)
+			}
+		}
+	}
+}
 
 type transport func(*http.Request) (*http.Response, error)
 
