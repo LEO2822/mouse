@@ -14,6 +14,7 @@ import (
 )
 
 type config struct {
+	Efforts               map[string]string `json:",omitempty"`
 	Provider, Model, Mode string
 	Effort                string `json:",omitempty"`
 }
@@ -42,9 +43,25 @@ func openAccount(root, dir string) (account, error) {
 	if a.Mode != agent.Auto {
 		a.Mode = agent.Restricted
 	}
+	if a.Efforts == nil {
+		a.Efforts = make(map[string]string)
+	}
+	if a.Effort != "" {
+		a.rememberEffort(a.Effort)
+	}
 	a.history = agent.NewHistory(root, dir, a.Provider)
 	return a, nil
 }
+func (a *account) rememberEffort(level string) {
+	a.Effort = level
+	key := a.Provider + "/" + a.Model
+	if level == "" {
+		delete(a.Efforts, key)
+	} else {
+		a.Efforts[key] = level
+	}
+}
+
 func (a account) save() error {
 	c := a.config
 	if c.Mode == agent.Full {
