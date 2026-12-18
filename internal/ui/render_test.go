@@ -19,3 +19,16 @@ func TestStreaming(t *testing.T) {
 		t.Fatal("unsafe output")
 	}
 }
+
+func TestLongLine(t *testing.T) {
+	var tr transcript
+	line := strings.Repeat("日本語", 1000)
+	rows := tr.feed(line, false, 42)
+	if strings.Count(tr.live(42), "\n") > 6 {
+		t.Fatal("reply crowded out the prompt")
+	}
+	rows = append(rows, tr.feed("", true, 42)...)
+	if strings.Join(rows, "") != line {
+		t.Fatal("lost text")
+	}
+}
