@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mouse/internal/auth"
+	"slices"
 	"strings"
+
+	"mouse/internal/auth"
 )
 
 func (p Provider) Complete(ctx context.Context, h []Message, send func(Event)) (Message, Usage, error) {
@@ -18,19 +20,10 @@ func (p Provider) complete(ctx context.Context, h []Message, send func(Event), c
 	if err != nil {
 		return Message{}, Usage{}, err
 	}
-	path := "/chat/completions"
-	build, parse := routerBody, routerStream
+	path, body := p.requestBody(h, compact)
+	parse := routerStream
 	if p.Name == auth.Chat {
-		path, build, parse = "/responses", chatBody, chatStream
-	}
-	body := build(p.Model, h)
-	if compact {
-		delete(body, "tools")
-		if p.Name == auth.Chat {
-			body["instructions"] = summaryPrompt
-		} else {
-			body["messages"].([]object)[0]["content"] = summaryPrompt
-		}
+		parse = chatStream
 	}
 	r, err := p.openStream(ctx, path, key, body, send)
 	if err != nil {
@@ -52,6 +45,26 @@ func (p Provider) complete(ctx context.Context, h []Message, send func(Event), c
 		}
 	}
 	return msg, u, err
+}
+
+func (p Provider) requestBody(h []Message, compact bool) (string, object) {
+	path, build := "/chat/completions", routerBody
+	if p.Name == auth.Chat {
+		path, build = "/responses", chatBody
+	}
+	body := build(p.Model, h)
+	if slices.Contains(effortLevels, p.Effort) {
+		body["reasoning"] = object{"effort": p.Effort}
+	}
+	if compact {
+		delete(body, "tools")
+		if p.Name == auth.Chat {
+			body["instructions"] = summaryPrompt
+		} else {
+			body["messages"].([]object)[0]["content"] = summaryPrompt
+		}
+	}
+	return path, body
 }
 
 func chatBody(model string, h []Message) object {
