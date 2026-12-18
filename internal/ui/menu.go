@@ -48,6 +48,7 @@ func commandMenu() menu {
 		{"/effort", "/effort", "Change reasoning effort"},
 		{"/provider", "/provider", "Connect or switch accounts"},
 		{"/mode", "/mode", "Change Bash permissions"},
+		{"/clear", "/clear", "Clear the screen, keep the session"},
 		{"/new", "/new", "Start a new session"},
 		{"/resume", "/resume", "Load the last session here"},
 		{"/compact", "/compact", "Summarize history with the model"},
