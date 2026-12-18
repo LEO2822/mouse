@@ -42,6 +42,7 @@ func commandMenu() menu {
 		{"/mode", "/mode", "Change Bash permissions"},
 		{"/new", "/new", "Start a new session"},
 		{"/resume", "/resume", "Load the last session here"},
+		{"/compact", "/compact", "Summarize history with the model"},
 		{"/help", "/help", "Keyboard shortcuts"},
 		{"/quit", "/quit", "Close Mouse"},
 	}}

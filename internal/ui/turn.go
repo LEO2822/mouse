@@ -31,6 +31,7 @@ type active struct {
 	usage                   agent.Usage
 	inputBytes, outputBytes int
 	generating              bool
+	compacting              bool
 	stopping                bool
 }
 
@@ -75,14 +76,28 @@ func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
 	history := a.history.Messages()
+	compact := prompt == "/compact"
+	if compact {
+		t.compacting = true
+		t.inputBytes = 0
+		for _, msg := range history {
+			t.inputBytes += len(msg.Text)
+		}
+	}
 	launch := func() tea.Msg {
 		go func() {
-			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, func(e agent.Event) {
+			send := func(e agent.Event) {
 				select {
 				case t.events <- e:
 				case <-ctx.Done():
 				}
-			})
+			}
+			if compact {
+				turn, err := a.provider().Compact(ctx, history, send)
+				t.events <- finished{turn, err}
+				return
+			}
+			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, send)
 			t.events <- finished{turn, err}
 		}()
 		return t.wait()
@@ -95,6 +110,10 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		return t.wait
 	}
 	t.retryAt = e.RetryAt
+	if t.compacting {
+		t.outputBytes += len(e.Delta)
+		return t.wait
+	}
 	if e.Approval != nil {
 		t.approval = e.Approval
 	}
@@ -186,6 +205,8 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 		lines = append(lines, replyLines([]string{warn.Render(clean(f.err.Error()))}, w)...)
 	} else if err := h.Append(f.turn); err != nil {
 		lines = append(lines, replyLines([]string{warn.Render("History not saved: " + clean(err.Error()))}, w)...)
+	} else if f.turn.Compacted {
+		summary = "Context compacted · " + summary
 	}
 	if len(lines) > 0 && lines[len(lines)-1] != "" {
 		lines = append(lines, "")
