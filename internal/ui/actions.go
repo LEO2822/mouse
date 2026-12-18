@@ -73,11 +73,13 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				return nil
 			}
 			m.history = h
+			m.prompts = promptHistory{}
 			lines := []string{note("Resumed session", m.width, dim)}
 			var tr transcript
 			for _, msg := range h.Messages() {
 				switch msg.Role {
 				case "user":
+					m.prompts.add(msg.Text)
 					lines = append(lines, "", question(msg.Text, m.width), "")
 				case "assistant":
 					lines = append(lines, replyLines(tr.feed(msg.Text, true, inner(m.width)), m.width)...)

@@ -40,6 +40,7 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | --- | --- |
 | Enter | Send a prompt or choose a menu item |
 | Alt+Enter | Insert a new line |
+| ↑ / ↓ | Move between lines, then to the start or end of the draft. Press again to browse older or newer prompts. |
 | Esc twice | Interrupt an active turn within 1.5 seconds, keeping the next draft |
 | Esc | Close a menu or clear an idle draft |
 | Ctrl+C | Stop a turn or exit when idle |
@@ -52,6 +53,10 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | /compact | Replace active history with a summary from the selected model |
 | /help | Show shortcuts |
 | /quit | Exit |
+
+From an empty prompt, ↑ recalls the last submission. Move past the newest prompt with ↓ to restore your draft.
+Mouse keeps up to 100 prompts in memory, skipping consecutive duplicates. Menus and masked keys stay out of prompt history.
+`/resume` restores user prompts from the loaded conversation. Starting a new session or switching providers clears the list.
 
 ## Activity indicator
 
