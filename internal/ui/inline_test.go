@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -30,5 +31,39 @@ func TestLiteralCode(t *testing.T) {
 	}
 	if strings.Contains(rich("[file](file:///tmp/x)", false), "\x1b]") {
 		t.Fatal("unsafe link")
+	}
+}
+
+func TestUnfinishedMarkdown(t *testing.T) {
+	for input, want := range map[string]string{
+		"`": "", "``": "", "```go": "", "|": "", "1. ": "", "--": "", "***": "",
+		"**almost*": "almost", "***bold italic**": "bold italic", "~~old~": "old",
+		"see [the guide]": "see the guide", "see [the guide](https://example.org/ab": "see the guide",
+		"![diagram": "diagram", "snake_case_name": "snake_case_name",
+	} {
+		tr := transcript{partial: input}
+		got := sgr.ReplaceAllString(strings.Join(tr.preview(40), "\n"), "")
+		if got != want {
+			t.Errorf("%q previewed as %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestProgressiveStyles(t *testing.T) {
+	linkEscape := regexp.MustCompile("\x1b\\]8;;[^\a]*\a")
+	for _, input := range []string{"~~old text~~", "***important***", "[see details](https://example.org/a_(b))", "---"} {
+		var tr transcript
+		for _, r := range input {
+			tr.feed(string(r), false, 40)
+			got := sgr.ReplaceAllString(strings.Join(tr.preview(40), ""), "")
+			got = linkEscape.ReplaceAllString(got, "")
+			if strings.ContainsAny(got, "[]*~") || strings.Contains(got, "---") {
+				t.Fatalf("flashed markup in %q: %q", input, got)
+			}
+		}
+		live := strings.Join(tr.preview(40), "")
+		if live == "" || live != strings.Join(tr.feed("", true, 40), "") {
+			t.Fatalf("changed after completion: %q", live)
+		}
 	}
 }

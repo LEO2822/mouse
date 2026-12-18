@@ -7,36 +7,58 @@ import (
 )
 
 // The last span may still be arriving. Style it without waiting for a newline.
-var span = regexp.MustCompile("\\*\\*|__|\x60|\\[|\\*")
+var span = regexp.MustCompile("[*]{1,3}|__|~~|\x60|!?\\[")
+var orderedMarker = regexp.MustCompile("^[0-9]{1,9}[.)] *$")
+
+func destination(s string) (string, string, bool) {
+	depth := 0
+	for i, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return s[:i], s[i+1:], true
+			}
+			depth--
+		}
+	}
+	return "", "", false
+}
 
 func rich(s string, partial bool) string {
 	var out strings.Builder
 	for s != "" {
 		match := span.FindStringIndex(s)
 		if match == nil {
+			if partial && (strings.HasSuffix(s, "~") || strings.HasSuffix(s, "_")) {
+				s = s[:len(s)-1]
+			}
 			out.WriteString(s)
 			break
 		}
 		out.WriteString(s[:match[0]])
 		marker := s[match[0]:match[1]]
 		s = s[match[1]:]
-		if marker == "[" {
-			label, rest, ok := strings.Cut(s, "](")
-			if ok {
-				href, tail, closed := strings.Cut(rest, ")")
+		if marker == "[" || marker == "![" {
+			label, rest, bracket := strings.Cut(s, "]")
+			style := codeInk.Underline(true)
+			if partial && (!bracket || rest == "") {
+				out.WriteString(style.Render(label))
+				break
+			}
+			if href, ok := strings.CutPrefix(rest, "("); ok {
+				href, tail, closed := destination(href)
 				if !closed && partial {
-					out.WriteString(label)
+					out.WriteString(style.Render(label))
 					break
 				}
 				link, err := url.Parse(href)
 				if closed && err == nil && link.Host != "" && (link.Scheme == "https" || link.Scheme == "http") {
-					out.WriteString(codeInk.Underline(true).Hyperlink(href).Render(label))
+					out.WriteString(style.Hyperlink(href).Render(label))
 					s = tail
 					continue
 				}
-			} else if partial && !strings.Contains(s, "]") {
-				out.WriteString(s)
-				break
 			}
 			out.WriteString(marker)
 			continue
@@ -50,13 +72,17 @@ func rich(s string, partial bool) string {
 			out.WriteString(marker)
 			continue
 		}
-		if !closed && len(marker) == 2 {
-			body = strings.TrimSuffix(body, marker[:1])
+		if !closed && len(marker) > 1 {
+			body = strings.TrimRight(body, marker[:1])
 		}
 		style := bold
 		switch marker {
 		case "`":
 			style = codeInk
+		case "***":
+			style = style.Italic(true)
+		case "~~":
+			style = style.Bold(false).Strikethrough(true)
 		case "*":
 			style = style.Bold(false).Italic(true)
 		}
@@ -69,7 +95,7 @@ func rich(s string, partial bool) string {
 func paragraph(s string, partial bool) string {
 	text := strings.TrimLeft(s, " ")
 	indent := s[:len(s)-len(text)]
-	if partial && (text == "-" || text == "*" || text == "+" || text == ">") {
+	if partial && (text == "-" || text == "--" || text == "*" || text == "+" || text == ">" || orderedMarker.MatchString(text)) {
 		return ""
 	}
 	if rest := strings.TrimLeft(text, "#"); rest != text {
