@@ -49,6 +49,7 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | / | Filter available commands |
 | /provider | Switch providers, replace a key or sign in again |
 | /model | Load and search the provider’s model list |
+| /effort | Choose how much reasoning the active model uses |
 | /mode | Change Bash permissions |
 | /new | Start fresh without deleting saved sessions |
 | /resume | Load the latest session for this folder and provider |
@@ -59,6 +60,21 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 From an empty prompt, ↑ recalls the last submission. Move past the newest prompt with ↓ to restore your draft.
 Mouse keeps up to 100 prompts in memory, skipping consecutive duplicates. Menus and masked keys stay out of prompt history.
 `/resume` restores user prompts from the loaded conversation. Starting a new session or switching providers clears the list.
+
+## Reasoning effort
+
+Type `/effort`, or press → on a model marked **→ effort** in the model picker.
+Use ↑ and ↓ to choose a level. Enter saves your choice. Esc goes back without applying it.
+
+Mouse shows the levels the provider lists for that model. **Default** sends no override.
+Higher settings can take longer and use more tokens. The footer shows your choice.
+Mouse remembers it across restarts and resets it when you switch models or providers.
+
+## Markdown
+
+Replies support nested formatting, checklists, tables, and code blocks fenced with backticks or tildes.
+Mouse highlights common syntax in Go, Python, Rust, JavaScript, TypeScript, shell, JSON, and diffs.
+Other code stays plain. Streaming and resumed sessions use the same renderer.
 
 ## Activity indicator
 
@@ -128,4 +144,5 @@ go test -c -o ./dist/mouse-ui.test ./internal/ui
 MOUSE_TEST_TERMINAL=1 ./dist/mouse-ui.test -test.run '^TestLive$'
 ```
 
+Choose `sample/beta`, set an effort, then send `highlight` to check code colors and the submitted effort.
 Try `tool` to request a two-second sleep, `retry` to simulate a temporary outage, `markdown` for a slow table, or `burst` for one large chunk of Markdown.

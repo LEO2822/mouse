@@ -13,7 +13,7 @@ import (
 	"mouse/internal/auth"
 )
 
-const Version = "0.1.6"
+const Version = "0.1.7"
 
 type App struct {
 	account

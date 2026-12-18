@@ -17,12 +17,13 @@ import (
 type demoTransport struct{ retried atomic.Bool }
 
 func (d *demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	data := `{"data":[{"id":"sample/alpha","supported_parameters":["tools"],"context_length":128000},{"id":"sample/beta","supported_parameters":["tools"],"context_length":256000}]}`
+	data := `{"data":[{"id":"sample/alpha","supported_parameters":["tools"],"context_length":128000},{"id":"sample/beta","supported_parameters":["tools"],"context_length":256000,"reasoning":{"supported_efforts":["max","xhigh","high","medium","low"]}}]}`
 	var body io.ReadCloser = io.NopCloser(strings.NewReader(data))
 	if r.Method == "POST" {
 		var request struct {
-			Messages []struct{ Role, Content string }
-			Tools    []json.RawMessage
+			Messages  []struct{ Role, Content string }
+			Tools     []json.RawMessage
+			Reasoning struct{ Effort string }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			return nil, err
@@ -55,6 +56,8 @@ func (d *demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 				return
 			case last.Content == "retry":
 				chunks = []string{"The provider ", "is available ", "again."}
+			case last.Content == "highlight":
+				chunks = []string{"## Code review\n\n", "- [x] **Run `go test` locally**\n\n", "```go\nfunc greet() string {\n", "    return \"hello\" // Message\n}\n```\n\n", "Effort received by the test server: `" + request.Reasoning.Effort + "`."}
 			case last.Content == "burst":
 				chunks = []string{"## Quick check\n\nThe **first step** is to run the tests. You can keep typing while the reply appears.\n\n```sh\ngo test ./...\n```\n\n| Task | Command |\n| --- | --- |\n| Tests | `go test ./...` |\n| Build | `go build .` |\n\nRead the [Go docs](https://go.dev/doc/) for more details."}
 				delay = 0
