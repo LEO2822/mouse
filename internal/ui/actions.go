@@ -1,19 +1,32 @@
 package ui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
+	"os"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
 	"mouse/internal/agent"
 	"mouse/internal/auth"
-	"os"
-	"strings"
 )
 
 func (m *App) load(name, key string, login bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.busy = cancel
 	m.selectedProvider = name
+	m.levels = nil
 	return m.connect(ctx, name, key, login)
+}
+
+func (m *App) openEffort() {
+	levels := m.levels[m.Model]
+	if len(levels) == 0 && m.Effort == "" {
+		m.popup = menu{}
+		m.notice = "This model offers no reasoning levels"
+		return
+	}
+	m.popup = effortMenu(levels, m.Effort)
 }
 
 func (m *App) choose(title string, row option) tea.Cmd {
@@ -32,13 +45,20 @@ func (m *App) choose(title string, row option) tea.Cmd {
 		default:
 			return m.load(row.id, "", false)
 		}
+	case efforts:
+		m.Effort = row.id
+		return m.persist("")
 	case models:
+		if m.Model != row.id || m.Provider != m.selectedProvider || !slices.Contains(m.levels[row.id], m.Effort) {
+			m.Effort = ""
+		}
 		if m.Provider != m.selectedProvider {
 			m.Provider = m.selectedProvider
 			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
 		}
 		m.Model = row.id
+		m.levels = map[string][]string{m.Model: m.levels[m.Model]}
 		return m.persist("Using " + m.Provider + "  ·  " + row.label)
 	case commands:
 		switch row.id {
@@ -52,6 +72,16 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			} else {
 				return m.load(m.Provider, "", false)
 			}
+		case "/effort":
+			if m.Provider == "" {
+				m.popup = providerMenu(true)
+				return nil
+			}
+			if m.levels == nil || m.selectedProvider != m.Provider {
+				m.popup = menu{title: efforts}
+				return m.load(m.Provider, "", false)
+			}
+			m.openEffort()
 		case "/mode":
 			m.popup = modeMenu(m.Mode)
 		case "/compact":
