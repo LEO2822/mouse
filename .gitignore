@@ -1,0 +1,5 @@
+/mouse
+/dist/
+.DS_Store
+.env
+.env.*
