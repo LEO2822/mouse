@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 )
@@ -140,6 +141,18 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 	for _, s := range lines[:len(lines)-1] {
 		out = append(out, t.line(s, width)...)
 	}
+	// Flush large lines in chunks so a one-line response never grows the draft view indefinitely.
+	for limit := max(256, width*4); len(t.partial) > limit; {
+		cut := limit
+		for !utf8.RuneStart(t.partial[cut]) {
+			cut--
+		}
+		if space := strings.LastIndexByte(t.partial[:cut], ' '); space > limit/2 {
+			cut = space + 1
+		}
+		out = append(out, t.line(t.partial[:cut], width)...)
+		t.partial = t.partial[cut:]
+	}
 	if finish {
 		if t.partial != "" {
 			out = append(out, t.line(t.partial, width)...)
@@ -150,14 +163,15 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 	return out
 }
 func (t transcript) live(width int) string {
-	rows := t.flushTable(width)
+	rows := append([]string(nil), t.table[max(0, len(t.table)-6):]...)
 	if t.partial != "" {
 		rows = append(rows, clean(t.partial))
 	}
 	if len(rows) == 0 {
 		return ""
 	}
-	return strings.Join(rows[max(0, len(rows)-6):], "\n") + "\n"
+	wrapped := strings.Split(lipgloss.Wrap(strings.Join(rows, "\n"), max(1, width-1), ""), "\n")
+	return strings.Join(wrapped[max(0, len(wrapped)-6):], "\n") + "\n"
 }
 func usage(in, out int) string {
 	if in+out == 0 {

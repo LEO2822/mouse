@@ -82,7 +82,11 @@ func (t *active) receive(e agent.Event, w int) tea.Cmd {
 		t.command = ""
 	}
 	if len(lines) > 0 {
-		return tea.Sequence(tea.Println(strings.Join(lines, "\n")), t.wait)
+		printed := strings.Join(lines, "\n")
+		if printed == "" {
+			printed = " "
+		}
+		return tea.Sequence(tea.Println(printed), t.wait)
 	}
 	return t.wait
 }
