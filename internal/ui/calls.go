@@ -29,11 +29,6 @@ func result(e agent.Event) call {
 func (t *active) callRow(w int) string {
 	calls := t.calls
 	mark, label, suffix := "● ", "Ran ", " ✓"
-	running := t.command != "" && !t.stopping
-	if running {
-		calls = append(calls, call{command: clean(t.command)})
-		label, suffix = "Running ", ""
-	}
 	if len(calls) == 0 {
 		return ""
 	}
@@ -52,9 +47,7 @@ func (t *active) callRow(w int) string {
 		name, issues = callNames(calls)
 		if issues != "" {
 			mark, suffix = warn.Render("● "), issues
-			if !running {
-				label = ""
-			}
+			label = ""
 		}
 		suffix = fmt.Sprintf(" · %d calls", len(calls)) + suffix
 		if lipgloss.Width(label+suffix) >= inner(w) {

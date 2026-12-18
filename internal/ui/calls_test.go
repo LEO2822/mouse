@@ -27,7 +27,10 @@ func TestGroupedCalls(t *testing.T) {
 	for i, cmd := range []string{"pwd", "sw_vers -productVersion", "uname -m"} {
 		send(agent.Event{Command: cmd})
 		if i == 1 {
-			check("● Running pwd, sw_vers · 2 calls")
+			view := a.display(80, 24)
+			if strings.Count(view, "Running") != 1 || !strings.Contains(view, "sw_vers -productVersion") || strings.Contains(view, "Ran ") {
+				t.Fatal(view)
+			}
 		}
 		send(agent.Event{Command: cmd, Result: "exit 0\noutput", Ran: true})
 		if i == 0 {
