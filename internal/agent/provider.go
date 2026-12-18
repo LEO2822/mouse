@@ -11,9 +11,9 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
 
 	"mouse/internal/auth"
-	"time"
 )
 
 type Provider struct {
@@ -78,8 +78,8 @@ func (p Provider) request(ctx context.Context, path, key string, body object) (i
 			return nil, auth.ErrLogin
 		case 402:
 			return nil, errors.New("provider requires more credits")
-		case 429:
-			return nil, errors.New("provider limit reached. Try again later")
+		case 408, 429, 500, 502, 503, 504:
+			return nil, temporaryError{fmt.Errorf("%s: %s", p.Name, resp.Status), resp.Header.Get("Retry-After")}
 		}
 		return nil, fmt.Errorf("%s %s: %s", p.Name, path, resp.Status)
 	}
