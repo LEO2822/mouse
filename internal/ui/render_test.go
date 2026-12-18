@@ -22,9 +22,9 @@ func TestStreaming(t *testing.T) {
 
 func TestLongLine(t *testing.T) {
 	var tr transcript
-	line := strings.Repeat("日本語", 1000)
+	line := strings.Repeat("日本語", 3000)
 	rows := tr.feed(line, false, 42)
-	if len(tr.partial) > 256 {
+	if len(tr.partial) > maxPartialBytes {
 		t.Fatal("unbounded partial line")
 	}
 	rows = append(rows, tr.feed("", true, 42)...)
@@ -41,5 +41,22 @@ func TestAlignTranscript(t *testing.T) {
 	}
 	if strings.Count(question("one\ntwo", 40), "│") != 2 {
 		t.Fatal("second prompt line not marked")
+	}
+}
+
+func TestLongStyledParagraph(t *testing.T) {
+	var tr transcript
+	body := strings.Repeat("formatted words ", 60)
+	for _, part := range []string{"**", body, "**"} {
+		if out := tr.feed(part, false, 24); len(out) > 0 {
+			t.Fatal("split an unfinished span at the terminal width")
+		}
+	}
+	want := bold.Render(body)
+	if got := strings.Join(tr.preview(24), ""); got != want {
+		t.Fatal("preview lost style")
+	}
+	if got := strings.Join(tr.feed("", true, 90), ""); got != want {
+		t.Fatal("resize lost style")
 	}
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type active struct {
 	text                    transcript
 	lines                   []string
 	rows                    []string
+	tail                    []string
 	command                 string
 	calls                   []call
 	approval                chan bool
@@ -74,6 +76,10 @@ func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(prompt, w)+"\n"), launch))
 }
 
+func (t *active) prepareTail(w int) {
+	t.tail = replyLines(t.text.preview(inner(w)), w)
+}
+
 func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if t.stopping {
 		return t.wait
@@ -109,7 +115,14 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 			e.Delta = ""
 		}
 	}
+	if e.Delta == "" && e.Command == "" && e.Result == "" {
+		return t.wait
+	}
+	wasHeld := t.text.holdRow()
 	lines := t.text.feed(e.Delta, e.Command != "", inner(w))
+	if !wasHeld || !t.text.holdRow() || len(lines) > 0 || strings.Contains(e.Delta, "\n") {
+		t.prepareTail(w)
+	}
 	t.lines = append(t.lines, lines...)
 	t.rows = append(t.rows, replyLines(lines, w)...)
 	var output []string
@@ -216,8 +229,7 @@ func (t *active) display(w, h int) string {
 		}
 		return strings.Join(parts, "\n") + "\n  " + dim.Render(clip(label, inner(w))) + "\n"
 	}
-	rows := append([]string(nil), t.rows...)
-	rows = append(rows, replyLines(t.text.preview(inner(w)), w)...)
+	rows := append(slices.Clip(t.rows), t.tail...)
 	body := ""
 	if row := t.callRow(w); row != "" && t.command == "" {
 		body = row + "\n\n"

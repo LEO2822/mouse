@@ -88,6 +88,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(v.Width)
 		if m.turn != nil {
 			m.turn.rows = replyLines(m.turn.lines, m.width)
+			m.turn.prepareTail(m.width)
 		}
 	case catalog:
 		m.busy()

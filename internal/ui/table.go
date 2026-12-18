@@ -30,13 +30,20 @@ func (t *transcript) flushTable(width int) []string {
 	return drawTable(lines, width)
 }
 
+// Keep the last complete table on screen while a cell is growing.
+func (t transcript) holdRow() bool {
+	if t.code || !strings.HasPrefix(t.partial, "|") {
+		return false
+	}
+	return len(t.table) == 0 || !strings.HasSuffix(strings.TrimSpace(t.partial), "|") ||
+		strings.Count(t.partial, "|") != len(cells(t.table[0]))+1
+}
+
 func (t transcript) preview(width int) []string {
 	s := clean(t.partial)
 	lines := t.table
 	if !t.code && strings.HasPrefix(s, "|") {
-		// A growing cell would resize every earlier row on each keystroke.
-		if len(lines) > 0 && strings.HasSuffix(strings.TrimSpace(s), "|") &&
-			strings.Count(s, "|") == len(cells(lines[0]))+1 {
+		if !t.holdRow() {
 			lines = append(slices.Clone(lines), s)
 		}
 		s = ""
