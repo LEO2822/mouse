@@ -73,6 +73,9 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.resize(v.Width)
+		if m.turn != nil {
+			m.turn.rows = replyLines(m.turn.lines, m.width)
+		}
 	case catalog:
 		m.busy()
 		m.busy = nil
