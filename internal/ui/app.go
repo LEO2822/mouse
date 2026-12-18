@@ -11,7 +11,7 @@ import (
 	"mouse/internal/auth"
 )
 
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 type App struct {
 	account
@@ -38,7 +38,7 @@ func New(root, dir string) (*App, error) {
 }
 
 func (m *App) Init() tea.Cmd {
-	return tea.Println(bold.Render("mouse") + dim.Render(" v"+Version+"  ·  /help for commands"))
+	return tea.Println(bold.Render("mouse") + dim.Render(" v"+Version+" · /help for commands"))
 }
 func (m *App) View() tea.View {
 	above := "\n"
@@ -48,19 +48,23 @@ func (m *App) View() tea.View {
 	if m.notice != "" {
 		above += warn.Render(clip(m.notice, m.width-1)) + "\n"
 	}
-	status := dim.Render("  " + m.Mode + "  ·  " + clip(m.Model, max(8, m.width-35)) + "  ·  " + m.Provider)
+	mode := m.Mode
+	if mode == agent.Full {
+		mode = warn.Render(mode)
+	}
+	status := mode + dim.Render(" · "+clip(m.Model, max(4, m.width-len(m.Mode)-5)))
 	switch {
 	case m.busy != nil:
-		status = dim.Render("  Connecting to " + m.selectedProvider + "  ·  esc cancel")
+		status = dim.Render(clip("Connecting to "+m.selectedProvider+" · esc cancel", m.width-1))
 	case m.masked:
-		status = dim.Render("  Paste OpenRouter API key  ·  enter save  ·  esc back")
+		status = dim.Render(clip("Paste OpenRouter key · enter save · esc back", m.width-1))
 	case m.popup.title != "":
 		if m.popup.title == providers && m.Provider == "" {
-			above += bold.Render("Welcome to Mouse") + "\n" + dim.Render("Connect an account to start. Switch later with /provider.") + "\n\n"
+			above += "  " + bold.Render("Welcome to Mouse") + "\n\n"
 		}
-		status = m.popup.render(m.prompt.Value(), m.width, m.height)
+		return m.render(above, m.popup.render(m.prompt.Value(), m.width, m.height-m.prompt.Height()+1))
 	case m.Provider == "":
-		status = dim.Render("  /provider to connect")
+		status = dim.Render("/provider to connect")
 	}
 	return m.render(above, "\n"+status)
 }
@@ -80,6 +84,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.popup = providerMenu(false)
 		} else {
 			m.popup = modelMenu(v.list, m.Model)
+			m.popup.caption = v.name
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(v)
@@ -174,9 +179,8 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	case "shift+enter", "alt+enter", "ctrl+j":
-		if !m.masked {
-			m.prompt.InsertRune('\n')
-			m.popup.pos = 0
+		if !m.masked && m.popup.title == "" {
+			return m.typeInput(tea.KeyPressMsg{Code: tea.KeyEnter})
 		}
 		return nil
 	case "enter":

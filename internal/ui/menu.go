@@ -19,9 +19,10 @@ const (
 
 type option struct{ id, label, hint string }
 type menu struct {
-	title string
-	items []option
-	pos   int
+	title   string
+	caption string
+	items   []option
+	pos     int
 }
 
 func providerMenu(first bool) menu {
@@ -89,20 +90,30 @@ func (m *menu) move(by, count int) {
 }
 func (m menu) render(query string, w, h int) string {
 	rows := m.filter(query)
-	n := min(8, len(rows), max(1, h-9))
+	available := min(8, len(m.items), max(1, h-10))
+	n := min(available, len(rows))
 	start := min(max(0, m.pos-n/2), len(rows)-n)
 	end := start + n
 	width := 0
-	for _, o := range rows[start:end] {
+	for _, o := range m.items {
 		width = max(width, lipgloss.Width(o.label))
 	}
 	width = min(width, max(8, w-6))
-	rule := dim.Render(strings.Repeat("─", min(78, max(1, w-1))))
+	if w >= 36 {
+		width = min(width, w-20)
+	}
+	rule := lipgloss.NewStyle().Foreground(lipgloss.Color("238")).Render(strings.Repeat("─", max(1, w-1)))
 	title := m.title
 	if m.title == models {
-		title += fmt.Sprintf("   %d of %d", min(len(rows), m.pos+1), len(rows))
+		if m.caption != "" {
+			title += " · " + m.caption
+		}
+		title += fmt.Sprintf("   %d/%d", min(len(rows), m.pos+1), len(rows))
 	}
-	lines := []string{rule, "  " + dim.Render(title)}
+	lines := []string{rule, dim.Render(clip(title, w-1))}
+	if h >= 15 {
+		lines = append(lines, "")
+	}
 	if len(rows) == 0 {
 		lines = append(lines, "  No matches")
 	}
@@ -114,14 +125,20 @@ func (m menu) render(query string, w, h int) string {
 			hint = strings.Repeat(" ", width-lipgloss.Width(label)+2) + clip(row.hint, w-width-6)
 		}
 		if i == m.pos {
-			lines = append(lines, accent.Render("› ")+bold.Render(label+hint))
+			lines = append(lines, accent.Render("› ")+bold.Render(label)+hint)
 		} else {
 			lines = append(lines, dim.Render("  "+label+hint))
 		}
 	}
-	keys := "↑↓ navigate    enter select    esc back"
+	for i := max(n, 1); i < available; i++ {
+		lines = append(lines, "")
+	}
+	keys := "↑↓ navigate    enter use    esc close"
 	if m.title == models {
 		keys = "type to filter    " + keys
+	}
+	if len([]rune(keys)) >= w {
+		keys = "↑↓ move  ↵ use  esc back"
 	}
 	return strings.Join(append(lines, rule, dim.Render(clip(keys, w-1))), "\n")
 }
