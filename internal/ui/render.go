@@ -40,6 +40,9 @@ func clip(s string, width int) string {
 	return lipgloss.NewStyle().MaxWidth(max(1, width-1)).Render(s) + "…"
 }
 
+// Resizing must not change where a paragraph is split during playback.
+const maxPartialBytes = 8 << 10
+
 type transcript struct {
 	code    bool
 	partial string
@@ -88,12 +91,12 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 		out = append(out, t.line(s, width)...)
 	}
 	// Flush large lines in chunks so a one-line response never grows the draft view indefinitely.
-	for limit := max(256, width*4); len(t.partial) > limit; {
-		cut := limit
+	for len(t.partial) > maxPartialBytes {
+		cut := maxPartialBytes
 		for !utf8.RuneStart(t.partial[cut]) {
 			cut--
 		}
-		if space := strings.LastIndexByte(t.partial[:cut], ' '); space > limit/2 {
+		if space := strings.LastIndexByte(t.partial[:cut], ' '); space > maxPartialBytes/2 {
 			cut = space + 1
 		}
 		out = append(out, t.line(t.partial[:cut], width)...)

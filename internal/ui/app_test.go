@@ -125,3 +125,31 @@ func TestInterruptWindow(t *testing.T) {
 		t.Fatal("ctrl+c did not cancel")
 	}
 }
+
+func TestCachedPreview(t *testing.T) {
+	m, err := New(t.TempDir(), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.popup = menu{}
+	a := &active{start: time.Now()}
+	m.turn = a
+	m.Update(tea.PasteMsg{Content: "my draft"})
+	for _, delta := range []string{"**A", " title**\n", "| X | Y |\n| - | - |\n", "| One | A ", "longer ", "word |", "\n| Two | B |\n", "\nAfter"} {
+		m.Update(agent.Event{Delta: delta})
+		for _, w := range []int{m.width, 28, 80} {
+			if w != m.width {
+				m.Update(tea.WindowSizeMsg{Width: w, Height: 36})
+			}
+			view := m.View().Content
+			want := strings.Join(replyLines(a.text.preview(inner(w)), w), "\n")
+			if !strings.Contains(view, want) || !strings.Contains(view, "my draft") {
+				t.Fatalf("stale preview %q in %q", want, view)
+			}
+		}
+	}
+	m.Update(agent.Event{Command: "pwd"})
+	if strings.Contains(m.View().Content, "After") {
+		t.Fatal("preview repeated at tool boundary")
+	}
+}
