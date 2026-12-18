@@ -120,6 +120,8 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			var cmd tea.Cmd
 			m.turn, cmd = startTurn(m.account, row.id, m.width)
 			return cmd
+		case "/clear":
+			return tea.ClearScreen
 		case "/new":
 			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
