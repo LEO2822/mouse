@@ -17,6 +17,7 @@ type finished struct {
 }
 type pulse struct{ start time.Time }
 type active struct {
+	reveal
 	cancel                  context.CancelFunc
 	events                  chan tea.Msg
 	start                   time.Time
@@ -24,7 +25,6 @@ type active struct {
 	text                    transcript
 	lines                   []string
 	rows                    []string
-	next                    tea.Msg
 	command                 string
 	calls                   []call
 	approval                chan bool
@@ -40,41 +40,10 @@ func (t *active) tick() tea.Cmd {
 	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
 }
 
-// Only one wait command is active. Keep tool and completion events in order.
-func (t *active) wait() tea.Msg {
-	if t.next != nil {
-		msg := t.next
-		t.next = nil
-		return msg
-	}
-	msg := <-t.events
-	e, ok := msg.(agent.Event)
-	if !ok || e.Delta == "" {
-		return msg
-	}
-	frame := time.NewTimer(24 * time.Millisecond)
-	defer frame.Stop()
-	var text strings.Builder
-	text.WriteString(e.Delta)
-	for text.Len() < 4096 {
-		select {
-		case <-frame.C:
-			return agent.Event{Delta: text.String()}
-		case msg := <-t.events:
-			part, ok := msg.(agent.Event)
-			if !ok || part.Delta == "" {
-				t.next = msg
-				return agent.Event{Delta: text.String()}
-			}
-			text.WriteString(part.Delta)
-		}
-	}
-	return agent.Event{Delta: text.String()}
-}
-
 func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
+	t.done = ctx.Done()
 	history := a.history.Messages()
 	compact := prompt == "/compact"
 	if compact {
