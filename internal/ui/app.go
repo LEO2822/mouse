@@ -13,7 +13,7 @@ import (
 	"mouse/internal/auth"
 )
 
-const Version = "0.1.4"
+const Version = "0.1.5"
 
 type App struct {
 	account
@@ -190,6 +190,7 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "esc":
 		m.notice = ""
+		m.prompts.reset()
 		m.prompt.Reset()
 		if m.masked || m.popup.title == models && m.selectedProvider != m.Provider {
 			m.popup = providerMenu(m.Provider == "")
@@ -206,6 +207,10 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 				by = -1
 			}
 			m.popup.move(by, len(m.popup.filter(m.prompt.Value())))
+			return nil
+		}
+		if (key == "up" || key == "down") && m.browse(key == "up") {
+			m.notice = ""
 			return nil
 		}
 	case "shift+enter", "alt+enter", "ctrl+j":
@@ -242,6 +247,7 @@ func (m *App) submit() tea.Cmd {
 		row := rows[m.popup.pos]
 		title := m.popup.title
 		m.popup = menu{}
+		m.prompts.reset()
 		m.prompt.Reset()
 		return m.choose(title, row)
 	}
@@ -253,6 +259,7 @@ func (m *App) submit() tea.Cmd {
 		m.prompt.Reset()
 		return nil
 	}
+	m.prompts.add(input)
 	m.prompt.Reset()
 	var cmd tea.Cmd
 	m.turn, cmd = startTurn(m.account, input, m.width)
