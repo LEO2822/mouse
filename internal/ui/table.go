@@ -9,7 +9,26 @@ import (
 
 func isRow(s string) bool { return strings.HasPrefix(s, "|") && strings.Count(s, "|") > 1 }
 func cells(line string) []string {
-	return strings.Split(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "|"), "|"), "|")
+	line = strings.TrimPrefix(strings.TrimSpace(line), "|")
+	var cols []string
+	start := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '`':
+			if end := strings.IndexByte(line[i+1:], '`'); end >= 0 {
+				i += end + 1
+			}
+		case '|':
+			cols = append(cols, strings.ReplaceAll(line[start:i], "\\|", "|"))
+			start = i + 1
+		}
+	}
+	if start < len(line) || len(cols) == 0 {
+		cols = append(cols, strings.ReplaceAll(line[start:], "\\|", "|"))
+	}
+	return cols
 }
 func divider(s string) bool {
 	for _, cell := range cells(s) {
@@ -36,7 +55,7 @@ func (t transcript) holdRow() bool {
 		return false
 	}
 	return len(t.table) == 0 || !strings.HasSuffix(strings.TrimSpace(t.partial), "|") ||
-		strings.Count(t.partial, "|") != len(cells(t.table[0]))+1
+		strings.TrimSpace(t.partial) == "|" || len(cells(t.partial)) != len(cells(t.table[0]))
 }
 
 func (t transcript) preview(width int) []string {
@@ -84,7 +103,15 @@ func drawTable(lines []string, width int) []string {
 	// Keep short columns intact and share remaining space among wider cells.
 	budget := width - 1 - 3*len(sizes)
 	if budget < 3*len(sizes) {
-		return lines
+		var simple []string
+		for i, row := range rows {
+			text := strings.Join(row, dim.Render(" · "))
+			if i == 0 {
+				text = bold.Render(text)
+			}
+			simple = append(simple, text)
+		}
+		return simple
 	}
 	ordered := slices.Clone(sizes)
 	slices.Sort(ordered)
