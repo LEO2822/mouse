@@ -153,10 +153,16 @@ func (p Provider) Models(ctx context.Context, key string) ([]Model, error) {
 
 var effortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
+// orderedEfforts sorts known levels; levels Mouse does not know yet (such as "ultra") follow in provider order.
 func orderedEfforts(supported []string, mandatory bool) []string {
 	var out []string
 	for _, level := range effortLevels {
 		if (level != "none" || !mandatory) && slices.Contains(supported, level) {
+			out = append(out, level)
+		}
+	}
+	for _, level := range supported {
+		if level != "" && !slices.Contains(out, level) && !slices.Contains(effortLevels, level) {
 			out = append(out, level)
 		}
 	}

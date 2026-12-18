@@ -59,11 +59,13 @@ func effortMenu(levels []string, current string) menu {
 	m := menu{title: efforts, items: []option{{"", "Default", "Let the model decide"}}}
 	labels := map[string]string{"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
 	for _, id := range levels {
-		if label := labels[id]; label != "" {
-			m.items = append(m.items, option{id, label, ""})
-			if id == current {
-				m.pos = len(m.items) - 1
-			}
+		label := labels[id]
+		if label == "" {
+			label = strings.ToUpper(id[:1]) + id[1:]
+		}
+		m.items = append(m.items, option{id, label, ""})
+		if id == current {
+			m.pos = len(m.items) - 1
 		}
 	}
 	m.items[m.pos].hint = "✓ " + m.items[m.pos].hint

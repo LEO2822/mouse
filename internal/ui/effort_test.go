@@ -85,3 +85,10 @@ func TestEffortFromFilteredModelPicker(t *testing.T) {
 		t.Fatal(m.config)
 	}
 }
+
+func TestEffortMenuShowsNewLevels(t *testing.T) {
+	m := effortMenu([]string{"high", "ultra", "persistent"}, "persistent")
+	if len(m.items) != 4 || m.items[2].label != "Ultra" || m.items[3].label != "Persistent" || m.pos != 3 {
+		t.Fatal(m.items, m.pos)
+	}
+}

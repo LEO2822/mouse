@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 
 	"mouse/internal/auth"
@@ -53,7 +52,7 @@ func (p Provider) requestBody(h []Message, compact bool) (string, object) {
 		path, build = "/responses", chatBody
 	}
 	body := build(p.Model, h)
-	if slices.Contains(effortLevels, p.Effort) {
+	if p.Effort != "" {
 		body["reasoning"] = object{"effort": p.Effort}
 	}
 	if compact {
