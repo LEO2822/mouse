@@ -21,16 +21,6 @@ type Turn struct {
 
 func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []Message, send func(Event)) (Turn, error) {
 	t := Turn{Messages: []Message{{Role: "user", Text: prompt}}}
-	ask := func(command string) bool {
-		answer := make(chan bool, 1)
-		send(Event{Command: command, Approval: answer})
-		select {
-		case ok := <-answer:
-			return ok
-		case <-ctx.Done():
-			return false
-		}
-	}
 	for step := 0; step < 16; step++ {
 		if ctx.Err() != nil {
 			return t, ctx.Err()
@@ -54,8 +44,7 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 			if t.Runs >= 32 {
 				return t, errors.New("command limit reached")
 			}
-			send(Event{Command: input.Command})
-			result, ran := bash(ctx, dir, mode, input.Command, ask)
+			result, ran := bash(ctx, dir, mode, input.Command, send)
 			if ctx.Err() != nil {
 				return t, ctx.Err()
 			}
