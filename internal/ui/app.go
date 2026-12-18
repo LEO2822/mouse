@@ -132,6 +132,7 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 		t := m.turn
 		if key == "esc" || key == "ctrl+c" {
 			t.stopping = true
+			t.approval = nil
 			t.cancel()
 			return nil
 		}
