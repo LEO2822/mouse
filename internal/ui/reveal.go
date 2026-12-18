@@ -82,7 +82,6 @@ func (t *active) wait() tea.Msg {
 // Split source text before styling, so a frame never cuts a terminal escape.
 // Keep available code blocks and tables together, even across provider chunks.
 func (t transcript) frameEnd(text string, target int) int {
-	code := t.code
 	for pos := 0; pos < len(text); {
 		line, _, newline := strings.Cut(text[pos:], "\n")
 		end := pos + len(line)
@@ -91,15 +90,11 @@ func (t transcript) frameEnd(text string, target int) int {
 		}
 		prefix := line
 		if pos == 0 && t.partial != "" {
-			prefix = t.partial[:min(3, len(t.partial))] + line[:min(3, len(line))]
+			prefix = t.partial + line
 		}
-		fence := strings.HasPrefix(prefix, "```")
-		if fence || code {
-			if fence {
-				code = !code
-			}
+		if t.boundary(prefix) || t.fence != "" {
 			pos = end
-			if !code && pos >= target {
+			if t.fence == "" && pos >= target {
 				return pos
 			}
 			continue

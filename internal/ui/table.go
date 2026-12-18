@@ -32,7 +32,7 @@ func (t *transcript) flushTable(width int) []string {
 
 // Keep the last complete table on screen while a cell is growing.
 func (t transcript) holdRow() bool {
-	if t.code || !strings.HasPrefix(t.partial, "|") {
+	if t.fence != "" || !strings.HasPrefix(t.partial, "|") {
 		return false
 	}
 	return len(t.table) == 0 || !strings.HasSuffix(strings.TrimSpace(t.partial), "|") ||
@@ -42,7 +42,7 @@ func (t transcript) holdRow() bool {
 func (t transcript) preview(width int) []string {
 	s := clean(t.partial)
 	lines := t.table
-	if !t.code && strings.HasPrefix(s, "|") {
+	if t.fence == "" && strings.HasPrefix(s, "|") {
 		if !t.holdRow() {
 			lines = append(slices.Clone(lines), s)
 		}
