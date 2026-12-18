@@ -49,8 +49,35 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | /mode | Change Bash permissions |
 | /new | Start fresh without deleting saved sessions |
 | /resume | Load the latest session for this folder and provider |
+| /compact | Replace active history with a summary from the selected model |
 | /help | Show shortcuts |
 | /quit | Exit |
+
+## Activity indicator
+
+The timer runs from the start of the turn, including approval waits and retries.
+The dot blinks while Mouse works and stays still when you need to answer.
+
+| State | When it appears |
+| --- | --- |
+| Thinking | Waiting for the model, including after a Bash result |
+| Generating | The model is streaming reply text |
+| Asking | Bash needs your permission |
+| Running | Mouse is executing a command |
+| Compacting | The model is summarizing the session after `/compact` |
+| Retrying | A countdown before Mouse retries a temporary provider error |
+
+`↑` counts input tokens and `↓` counts output tokens. A `~` marks estimates based on four bytes per token.
+Estimates start with the prompt and update as text and tool results arrive.
+Provider totals can include history, instructions and reasoning, so they can differ from estimates.
+
+Mouse retries temporary HTTP errors and timeouts up to twice before a stream opens.
+It waits one second, then two seconds. It honors longer provider delays up to 30 seconds and stops if asked to wait longer.
+Retries do not repeat Bash commands.
+
+Compaction is manual. It uses a model request with tools disabled and can count toward your plan or API usage.
+After a successful summary, future turns and `/resume` use that summary. The original turns remain in the local session file.
+Stopping compaction leaves the current history intact.
 
 ## Bash permissions
 
@@ -65,7 +92,7 @@ A permission error can trigger a request to retry the entire command outside the
 Use Restricted in sensitive folders. Approving a command permits access beyond the project folder.
 
 Bash runs noninteractively with a two-minute timeout. Mouse sends up to 32 KiB of combined output per command to the selected model.
-A turn allows up to 16 model requests and 32 executed commands.
+A turn allows up to 16 model steps and 32 executed commands.
 
 ## Local data
 
@@ -93,3 +120,5 @@ For an interactive test with simulated replies, run the test binary in your term
 go test -c -o ./dist/mouse-ui.test ./internal/ui
 MOUSE_TEST_TERMINAL=1 ./dist/mouse-ui.test -test.run '^TestLive$'
 ```
+
+Try `tool` to request a two-second sleep, `retry` to simulate a temporary outage, and `markdown` for a streamed table.
