@@ -55,6 +55,9 @@ func (d *demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 				return
 			case last.Content == "retry":
 				chunks = []string{"The provider ", "is available ", "again."}
+			case last.Content == "burst":
+				chunks = []string{"## Quick check\n\nThe **first step** is to run the tests. You can keep typing while the reply appears.\n\n```sh\ngo test ./...\n```\n\n| Task | Command |\n| --- | --- |\n| Tests | `go test ./...` |\n| Build | `go build .` |\n\nRead the [Go docs](https://go.dev/doc/) for more details."}
+				delay = 0
 			case strings.Contains(last.Content, "markdown"):
 				answer := "I can help you work on **Mouse**.\n\n- **Read code** and explain how it works.\n- **Run tests** with `go test ./...`.\n- **Review changes** before you commit.\n\n| Mode | Bash permissions |\n| --- | --- |\n| Restricted | Ask first |\n| Auto | Read-only sandbox |\n| Full access | Run without asking |\n\nType `/mode` to switch."
 				chunks = strings.Split(answer, "")
