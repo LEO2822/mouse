@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,12 +10,12 @@ import (
 )
 
 var (
-	bold   = lipgloss.NewStyle().Bold(true)
-	dim    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#CB8DFF"))
-	mint   = lipgloss.NewStyle().Foreground(lipgloss.Color("#58C9AC"))
-	warn   = lipgloss.NewStyle().Foreground(lipgloss.Color("#E79B57"))
-	inline = regexp.MustCompile("\\*\\*[^*]+\\*\\*|\x60[^\x60]+\x60")
+	bold    = lipgloss.NewStyle().Bold(true)
+	dim     = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("#CB8DFF"))
+	mint    = lipgloss.NewStyle().Foreground(lipgloss.Color("#58C9AC"))
+	warn    = lipgloss.NewStyle().Foreground(lipgloss.Color("#E79B57"))
+	codeInk = lipgloss.NewStyle().Foreground(lipgloss.Color("#9EC5DB"))
 )
 
 func clean(s string) string {
@@ -41,15 +40,6 @@ func clip(s string, width int) string {
 	return lipgloss.NewStyle().MaxWidth(max(1, width-1)).Render(s) + "…"
 }
 
-func rich(s string) string {
-	return inline.ReplaceAllStringFunc(s, func(v string) string {
-		if strings.HasPrefix(v, "**") {
-			return bold.Render(v[2 : len(v)-2])
-		}
-		return mint.Render(v[1 : len(v)-1])
-	})
-}
-
 type transcript struct {
 	code    bool
 	partial string
@@ -63,6 +53,10 @@ func (t *transcript) line(s string, width int) []string {
 		return nil
 	}
 	out := t.flushTable(width)
+	return append(out, t.format(s, false))
+}
+
+func (t *transcript) format(s string, partial bool) string {
 	if strings.HasPrefix(s, "```") {
 		t.code = !t.code
 		if t.code {
@@ -70,17 +64,14 @@ func (t *transcript) line(s string, width int) []string {
 		} else {
 			s = ""
 		}
+	} else if partial && (s == "`" || s == "``") {
+		return ""
 	} else if t.code {
 		s = "  " + s
-	} else if strings.HasPrefix(s, "#") {
-		s = bold.Render(strings.TrimLeft(s, "# "))
 	} else {
-		s = rich(s)
-		if strings.HasPrefix(s, "* ") || strings.HasPrefix(s, "- ") {
-			s = "• " + s[2:]
-		}
+		s = paragraph(s, partial)
 	}
-	return append(out, s)
+	return s
 }
 
 func (t *transcript) flushTable(width int) []string {
@@ -103,7 +94,7 @@ func (t *transcript) flushTable(width int) []string {
 			return lines
 		}
 		for j, s := range cols {
-			cols[j] = rich(strings.TrimSpace(s))
+			cols[j] = rich(strings.TrimSpace(s), false)
 			sizes[j] = max(sizes[j], lipgloss.Width(cols[j]))
 		}
 		rows = append(rows, cols)
@@ -165,7 +156,7 @@ func (t *transcript) feed(delta string, finish bool, width int) []string {
 func (t transcript) live(width int) string {
 	rows := append([]string(nil), t.table[max(0, len(t.table)-6):]...)
 	if t.partial != "" {
-		rows = append(rows, clean(t.partial))
+		rows = append(rows, t.format(clean(t.partial), true))
 	}
 	if len(rows) == 0 {
 		return ""
