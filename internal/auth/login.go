@@ -123,6 +123,16 @@ func callback(q url.Values, state, registered string) (string, error) {
 }
 
 func (s Store) Login(ctx context.Context) error {
+	return s.login(ctx, func(uri string) error {
+		browser := "xdg-open"
+		if runtime.GOOS == "darwin" {
+			browser = "/usr/bin/open"
+		}
+		return exec.CommandContext(ctx, browser, uri).Run()
+	})
+}
+
+func (s Store) login(ctx context.Context, launch func(string) error) error {
 	return s.locked(func() error {
 		t, err := s.load()
 		if err != nil && !errors.Is(err, ErrLogin) {
@@ -166,16 +176,15 @@ func (s Store) Login(ctx context.Context) error {
 			default:
 			}
 		})}
-		go server.Serve(ln)
+		serveErr := make(chan error, 1)
+		go func() { serveErr <- server.Serve(ln) }()
 		defer server.Close()
-		browser := "xdg-open"
-		if runtime.GOOS == "darwin" {
-			browser = "/usr/bin/open"
-		}
-		if err = exec.CommandContext(ctx, browser, issuer+"/api/accounts/authorize?"+params.Encode()).Run(); err != nil {
+		if err = launch(issuer + "/api/accounts/authorize?" + params.Encode()); err != nil {
 			return errors.New("could not open the browser")
 		}
 		select {
+		case err := <-serveErr:
+			return err
 		case <-ctx.Done():
 			return ctx.Err()
 		case q := <-result:
