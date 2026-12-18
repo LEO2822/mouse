@@ -1,0 +1,63 @@
+package ui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"mouse/internal/agent"
+	"mouse/internal/auth"
+)
+
+func TestNavigation(t *testing.T) {
+	m, e := New(t.TempDir(), "workspace")
+	if e != nil {
+		t.Fatal(e)
+	}
+	key := func(code rune) { m.Update(tea.KeyPressMsg{Code: code}) }
+	typeText := func(s string) { m.Update(tea.PasteMsg{Content: s}) }
+	if !strings.Contains(m.View().Content, "Welcome to Mouse") {
+		t.Fatal(m.View())
+	}
+	key(tea.KeyDown)
+	if m.popup.pos != 1 {
+		t.Fatal("selection did not move")
+	}
+	m.selectedProvider = auth.Chat
+	m.busy = func() {}
+	m.Update(catalog{name: auth.Chat, list: []agent.Model{{ID: "one", Label: "First"}, {ID: "two", Label: "Second"}}})
+	typeText("sec")
+	key(tea.KeyEnter)
+	if m.Model != "two" || m.Provider != auth.Chat {
+		t.Fatal(m.Model, m.Provider)
+	}
+	typeText("/mode")
+	key(tea.KeyEnter)
+	if m.popup.title != modes {
+		t.Fatal(m.popup.title)
+	}
+	key(tea.KeyDown)
+	key(tea.KeyEnter)
+	if m.Mode != agent.Auto {
+		t.Fatal(m.Mode)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.turn = &active{start: time.Now(), cancel: cancel}
+	m.Update(agent.Event{Delta: "streaming"})
+	typeText("my next prompt")
+	key(tea.KeyEnter)
+	if !strings.Contains(m.View().Content, "my next prompt") {
+		t.Fatal("lost draft")
+	}
+	key(tea.KeyEsc)
+	if ctx.Err() == nil {
+		t.Fatal("did not stop")
+	}
+	m.Update(finished{err: ctx.Err()})
+	if m.prompt.Value() != "my next prompt" {
+		t.Fatal("lost draft after interruption")
+	}
+}

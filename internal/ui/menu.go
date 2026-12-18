@@ -73,6 +73,9 @@ func (m menu) filter(query string) []option {
 	}
 	var rows []option
 	for _, row := range m.items {
+		if m.title == commands && row.id == query {
+			return []option{row}
+		}
 		if strings.Contains(strings.ToLower(row.label+" "+row.id), strings.ToLower(query)) {
 			rows = append(rows, row)
 		}

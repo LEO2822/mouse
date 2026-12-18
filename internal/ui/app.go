@@ -1,0 +1,226 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"mouse/internal/agent"
+	"mouse/internal/auth"
+)
+
+const Version = "0.1.0"
+
+type App struct {
+	account
+	editor
+	popup            menu
+	selectedProvider string
+	width, height    int
+	notice           string
+	busy             context.CancelFunc
+	turn             *active
+}
+
+func New(root, dir string) (*App, error) {
+	a, err := openAccount(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	m := &App{account: a, editor: newEditor(), width: 80, height: 24}
+	m.resize(80)
+	if a.Provider == "" || a.Model == "" {
+		m.popup = providerMenu(true)
+	}
+	return m, nil
+}
+
+func (m *App) Init() tea.Cmd {
+	return tea.Println(bold.Render("mouse") + dim.Render(" v"+Version+"  ·  /help for commands"))
+}
+func (m *App) View() tea.View {
+	above := "\n"
+	if m.turn != nil {
+		above = m.turn.display(m.width, m.height) + "\n"
+	}
+	if m.notice != "" {
+		above += warn.Render(clip(m.notice, m.width-1)) + "\n"
+	}
+	status := dim.Render("  " + m.Mode + "  ·  " + clip(m.Model, max(8, m.width-35)) + "  ·  " + m.Provider)
+	switch {
+	case m.busy != nil:
+		status = dim.Render("  Connecting to " + m.selectedProvider + "  ·  esc cancel")
+	case m.masked:
+		status = dim.Render("  Paste OpenRouter API key  ·  enter save  ·  esc back")
+	case m.popup.title != "":
+		if m.popup.title == providers && m.Provider == "" {
+			above += bold.Render("Welcome to Mouse") + "\n" + dim.Render("Connect an account to start. Switch later with /provider.") + "\n\n"
+		}
+		status = m.popup.render(m.prompt.Value(), m.width, m.height)
+	case m.Provider == "":
+		status = dim.Render("  /provider to connect")
+	}
+	return m.render(above, "\n"+status)
+}
+func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = v.Width, v.Height
+		m.resize(v.Width)
+	case catalog:
+		m.busy()
+		m.busy = nil
+		if errors.Is(v.err, auth.ErrLogin) && v.name == auth.Router && os.Getenv("OPENROUTER_API_KEY") == "" {
+			m.masked = true
+			m.notice = "Enter a valid OpenRouter key"
+		} else if v.err != nil {
+			m.notice = clean(v.err.Error())
+			m.popup = providerMenu(false)
+		} else {
+			m.popup = modelMenu(v.list, m.Model)
+		}
+	case tea.KeyPressMsg:
+		return m, m.key(v)
+	case pulse:
+		if m.turn != nil && v.start == m.turn.start {
+			return m, m.turn.tick()
+		}
+	case agent.Event:
+		return m, m.turn.receive(v, m.width)
+	case finished:
+		cmd := m.turn.finish(v, &m.history, m.width)
+		m.turn = nil
+		m.notice = ""
+		return m, cmd
+	default:
+		if m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
+			return m, m.typeInput(msg)
+		}
+	}
+	return m, nil
+}
+func (m *App) typeInput(msg tea.Msg) tea.Cmd {
+	prev := m.prompt.Value()
+	cmd := m.edit(msg)
+	query := m.prompt.Value()
+	if prev == query {
+		return cmd
+	}
+	m.notice = ""
+	m.popup.pos = 0
+	if m.turn == nil && (m.popup.title == "" || m.popup.title == commands) {
+		if strings.HasPrefix(query, "/") && !strings.ContainsAny(query, " \n") {
+			m.popup = commandMenu()
+		} else {
+			m.popup = menu{}
+		}
+	}
+	return cmd
+}
+
+func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
+	key := k.String()
+	if m.busy != nil {
+		if key == "esc" || key == "ctrl+c" {
+			m.busy()
+		}
+		return nil
+	}
+	if m.turn != nil {
+		t := m.turn
+		if key == "esc" || key == "ctrl+c" {
+			t.stopping = true
+			t.cancel()
+			return nil
+		}
+		if t.approval != nil {
+			if key == "n" || key == "enter" || key == "ctrl+y" && t.allow(m.width, m.height) {
+				t.approval <- key == "ctrl+y"
+				t.approval = nil
+			}
+			return nil
+		}
+		if key == "enter" {
+			m.notice = "Draft saved here. Press enter when the reply finishes."
+			return nil
+		}
+	}
+	switch key {
+	case "ctrl+c", "ctrl+d":
+		if m.turn == nil {
+			return tea.Quit
+		}
+	case "esc":
+		m.notice = ""
+		m.prompt.Reset()
+		if m.masked || m.popup.title == models && m.selectedProvider != m.Provider {
+			m.popup = providerMenu(m.Provider == "")
+		} else {
+			m.popup = menu{}
+		}
+		m.masked = false
+		m.secret.Reset()
+		return nil
+	case "up", "down", "tab", "shift+tab":
+		if m.popup.title != "" {
+			by := 1
+			if key == "up" || key == "shift+tab" {
+				by = -1
+			}
+			m.popup.move(by, len(m.popup.filter(m.prompt.Value())))
+			return nil
+		}
+	case "shift+enter", "alt+enter", "ctrl+j":
+		if !m.masked {
+			m.prompt.InsertRune('\n')
+			m.popup.pos = 0
+		}
+		return nil
+	case "enter":
+		return m.submit()
+	}
+	return m.typeInput(k)
+}
+
+func (m *App) submit() tea.Cmd {
+	m.notice = ""
+	if m.masked {
+		key := strings.TrimSpace(m.secret.Value())
+		if key == "" {
+			return nil
+		}
+		m.secret.Reset()
+		m.masked = false
+		return m.load(auth.Router, key, false)
+	}
+	input := m.prompt.Value()
+	if m.popup.title == "" && strings.HasPrefix(input, "/") && !strings.ContainsAny(input, " \n") {
+		m.popup = commandMenu()
+	}
+	if m.popup.title != "" {
+		rows := m.popup.filter(input)
+		if len(rows) == 0 {
+			m.notice = "No match. Press esc to go back."
+			return nil
+		}
+		row := rows[m.popup.pos]
+		title := m.popup.title
+		m.popup = menu{}
+		m.prompt.Reset()
+		return m.choose(title, row)
+	}
+	if strings.TrimSpace(input) == "" {
+		return nil
+	}
+	if m.Provider == "" {
+		m.popup = providerMenu(true)
+		m.prompt.Reset()
+		return nil
+	}
+	m.prompt.Reset()
+	var cmd tea.Cmd
+	m.turn, cmd = startTurn(m.account, input)
+	return cmd
+}
