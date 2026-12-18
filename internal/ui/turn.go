@@ -197,7 +197,10 @@ func (t *active) allow(w, h int) bool {
 }
 func (t *active) display(w, h int) string {
 	if t.approval != nil {
-		label := "ctrl+y allow once    n deny    esc stop"
+		label := "ctrl+y allow once    n deny    esc twice to stop"
+		if len(label) > inner(w) {
+			label = "ctrl+y allow   n deny"
+		}
 		command := strconv.QuoteToASCII(t.command)
 		if !t.allow(w, h) {
 			label = "Too long to review. Resize or press n to deny."

@@ -76,7 +76,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			return tea.Println(strings.Join(lines, "\n"))
 		case "/help":
 			m.popup = commandMenu()
-			return tea.Println(note("enter send   alt+enter newline   esc stop   ctrl+c exit", m.width, dim))
+			return tea.Println(note("enter send   alt+enter newline   esc twice to stop   ctrl+c stop or exit", m.width, dim))
 		}
 	case modes:
 		if row.id == agent.Full {

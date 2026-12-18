@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"mouse/internal/agent"
 	"mouse/internal/auth"
 )
@@ -22,6 +24,7 @@ type App struct {
 	notice           string
 	busy             context.CancelFunc
 	turn             *active
+	interruptUntil   time.Time
 }
 
 func New(root, dir string) (*App, error) {
@@ -54,6 +57,16 @@ func (m *App) View() tea.View {
 	}
 	status := mode + dim.Render(" · "+clip(m.Model, max(4, m.width-len(m.Mode)-5)))
 	switch {
+	case m.turn != nil && !m.turn.stopping:
+		if time.Now().Before(m.interruptUntil) {
+			hint := "esc again to interrupt"
+			gap := m.width - 1 - lipgloss.Width(status) - len(hint)
+			if gap >= 2 {
+				status += strings.Repeat(" ", gap) + dim.Render(hint)
+			} else {
+				status = dim.Render(clip(hint, m.width-1))
+			}
+		}
 	case m.busy != nil:
 		status = dim.Render(clip("Connecting to "+m.selectedProvider+" · esc cancel", m.width-1))
 	case m.masked:
@@ -103,6 +116,9 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = ""
 		return m, cmd
 	default:
+		if _, pasted := msg.(tea.PasteMsg); pasted {
+			m.interruptUntil = time.Time{}
+		}
 		if m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
 			return m, m.typeInput(msg)
 		}
@@ -130,6 +146,12 @@ func (m *App) typeInput(msg tea.Msg) tea.Cmd {
 
 func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
+	armed := time.Now().Before(m.interruptUntil)
+	m.interruptUntil = time.Time{}
+	if key == "esc" && armed && m.turn == nil {
+		// The reply ended between presses. Preserve the next draft.
+		return nil
+	}
 	if m.busy != nil {
 		if key == "esc" || key == "ctrl+c" {
 			m.busy()
@@ -138,6 +160,10 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.turn != nil {
 		t := m.turn
+		if key == "esc" && !armed && !t.stopping {
+			m.interruptUntil = time.Now().Add(1500 * time.Millisecond)
+			return nil
+		}
 		if key == "esc" || key == "ctrl+c" {
 			t.stopping = true
 			t.approval = nil
