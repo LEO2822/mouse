@@ -5,9 +5,10 @@ import "context"
 type FollowUp struct{ Text, Files string }
 
 type directions struct {
-	inbox <-chan FollowUp
-	next  FollowUp
-	jobs  []job
+	maxCommands int
+	inbox       <-chan FollowUp
+	next        FollowUp
+	jobs        []job
 }
 
 func (d *directions) pending() bool {

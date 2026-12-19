@@ -95,3 +95,28 @@ func TestAgentRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnLimits(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "example")
+	for _, tc := range []struct {
+		limits         Limits
+		requests, runs int
+		want           string
+	}{
+		{Limits{}, 16, 32, "model request limit"},
+		{Limits{Steps: 1}, 1, 2, "model request limit"},
+		{Limits{Commands: 1}, 1, 1, "command limit"},
+		{Limits{Steps: 20, Commands: 35}, 18, 35, "command limit"},
+	} {
+		requests := 0
+		mock(t, func(*http.Request) string {
+			requests++
+			return `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"true\",\"independent_read\":true}"}},{"index":1,"id":"b","function":{"name":"bash","arguments":"{\"command\":\"true\",\"independent_read\":true}"}}]},"finish_reason":"tool_calls"}]}`
+		})
+		p := Provider{Name: auth.Router, Limits: tc.limits}
+		turn, err := p.Run(t.Context(), t.TempDir(), Full, "test", nil, nil, func(Event) {})
+		if err == nil || !strings.Contains(err.Error(), tc.want) || requests != tc.requests || turn.Runs != tc.runs {
+			t.Fatalf("%+v: %d requests, %d runs, %v", tc.limits, requests, turn.Runs, err)
+		}
+	}
+}
