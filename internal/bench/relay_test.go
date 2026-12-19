@@ -50,3 +50,21 @@ func TestUsageRequired(t *testing.T) {
 		}
 	}
 }
+
+func TestAccounting(t *testing.T) {
+	body := `data: {"message":{"usage":{"input_tokens":2,"cache_read_input_tokens":10,"cache_creation_input_tokens":4}}}
+data: {"usage":{"output_tokens":3,"cost":0.25}}`
+	r := relay{model: "test/model", key: "not-a-real-key", path: paths["claude"]}
+	r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	for i := 1; i <= 2; i++ {
+		if _, err := r.exchange(t.Context(), []byte("{}")); err != nil || r.Input != 16*i || r.Output != 3*i || r.CostUSD == nil || *r.CostUSD != float64(i)/4 {
+			t.Fatal(err, r.usage)
+		}
+	}
+	body = `data: {"usage":{"input_tokens":2,"output_tokens":3}}`
+	if _, err := r.exchange(t.Context(), []byte("{}")); err != nil || r.CostUSD != nil {
+		t.Fatal("partial cost", err, r.usage)
+	}
+}
