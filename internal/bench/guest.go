@@ -20,6 +20,7 @@ var errTimeout = errors.New("attempt timeout")
 type frame struct {
 	Request, Source []byte
 	Ready, Done     bool
+	ProtocolError   bool
 	Exit            int
 	Log             string
 }
@@ -33,7 +34,6 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	defer cancel(nil)
 	boot := time.AfterFunc(time.Minute, func() { cancel(errors.New("guest startup timeout")) })
 	defer boot.Stop()
-	r.path = paths[agent]
 	cmd, cleanup := virtualMachine(ctx, guestScript, "--tmpfs", "/home:size=256m", "--mount", "type=bind,source="+bin+",target=/opt/bench,readonly")
 	var diagnostic bounded
 	cmd.Stderr = &diagnostic
@@ -68,7 +68,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		}
 	}()
 	writer := json.NewEncoder(in)
-	if err = writer.Encode([]string{agent, r.model, prompt, r.path}); err != nil {
+	if err = writer.Encode([]string{agent, r.model, prompt, paths[agent]}); err != nil {
 		return result, err
 	}
 	s := bufio.NewScanner(out)
@@ -93,6 +93,9 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		var f frame
 		if json.Unmarshal(s.Bytes(), &f) != nil {
 			return result, errors.New("invalid guest message")
+		}
+		if f.ProtocolError {
+			return result, errors.New("unsupported guest protocol")
 		}
 		if f.Done {
 			return f, nil

@@ -42,8 +42,8 @@ func totalCost(count int, previous, price *float64) *float64 {
 
 type relay struct {
 	usage
-	model, key, path string
-	client           *http.Client
+	model, key string
+	client     *http.Client
 }
 
 // Rebuild requests. The guest never chooses a URL, headers, provider routing,
@@ -54,24 +54,15 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 		return nil, errBudget
 	}
 	dst := map[string]any{"model": r.model, "stream": true}
-	for _, k := range []string{"messages", "input", "instructions", "system", "tools"} {
+	for _, k := range []string{"input", "instructions", "tools"} {
 		if v, ok := src[k]; ok {
 			dst[k] = v
 		}
 	}
-	switch r.path {
-	case "/v1/responses":
-		dst["reasoning"] = map[string]string{"effort": "medium"}
-		dst["max_output_tokens"] = 4096
-		dst["store"] = false
-		dst["include"] = []string{"reasoning.encrypted_content"}
-	case "/v1/messages":
-		dst["output_config"] = map[string]string{"effort": "medium"}
-		dst["max_tokens"] = 4096
-		dst["stream"] = src["stream"] == true
-	default:
-		return nil, errors.New("unknown protocol")
-	}
+	dst["reasoning"] = map[string]string{"effort": "medium"}
+	dst["max_output_tokens"] = 4096
+	dst["store"] = false
+	dst["include"] = []string{"reasoning.encrypted_content"}
 	if tools, ok := dst["tools"].([]any); ok {
 		var safe []any
 		for _, item := range tools {
@@ -91,12 +82,8 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 						local = append(local, item)
 					}
 				}
-				if len(local) > 0 && r.path == "/v1/responses" {
+				if len(local) > 0 {
 					tool["tools"] = local
-					safe = append(safe, tool)
-				}
-			case nil:
-				if r.path == "/v1/messages" && tool["input_schema"] != nil {
 					safe = append(safe, tool)
 				}
 			}
@@ -105,10 +92,8 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	} else {
 		delete(dst, "tools")
 	}
-	for _, key := range []string{"input", "messages", "system"} {
-		if !textOnly(dst[key]) {
-			return nil, errContent
-		}
+	if !textOnly(dst["input"]) {
+		return nil, errContent
 	}
 	return json.Marshal(dst)
 }
@@ -144,15 +129,12 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://openrouter.ai/api"+r.path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://openrouter.ai/api/v1/responses", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.key)
 	req.Header.Set("Content-Type", "application/json")
-	if r.path == "/v1/messages" {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
 	r.Requests++
 	res, err := r.client.Do(req)
 	if err != nil {

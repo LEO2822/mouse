@@ -17,8 +17,8 @@ func TestPilotVM(t *testing.T) {
 	}
 	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(req.Body)
-		for name, path := range paths {
-			if strings.HasSuffix(req.URL.Path, path) && identifies(name, body) {
+		for name := range paths {
+			if req.URL.Path == "/api/v1/responses" && identifies(name, body) {
 				index := 0
 				if bytes.Contains(body, []byte("return sum(xs)")) {
 					index = 1
