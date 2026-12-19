@@ -30,6 +30,8 @@ type attempt struct {
 type Score struct {
 	Passed, Attempts, Tokens int
 	DurationMS               int64
+	ActiveMS                 int64
+	CostUSD                  *float64
 }
 
 func stage(root, bin, name string) (string, error) {
@@ -82,15 +84,19 @@ func (a *attempt) evaluate(ctx context.Context, r *relay, dir string, cases []sa
 	return err
 }
 
-func Run(ctx context.Context, model, key, bin string, out io.Writer, progress io.Writer) (map[string]Score, error) {
-	if !regexp.MustCompile(`^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$`).MatchString(model) || key == "" {
+func Run(ctx context.Context, model, key, bin string, pilot bool, out io.Writer, progress io.Writer) (map[string]Score, error) {
+	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$`).MatchString(model) || model == "openrouter/auto" || model == "openrouter/free" || key == "" {
 		return nil, errors.New("set OPENROUTER_API_KEY and supply a provider/model ID without plugins")
 	}
 	client := &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return run(ctx, relay{model: model, key: key, client: client}, suite, bin, out, progress)
+	tasks, rounds := suite, len(agents)
+	if pilot {
+		tasks, rounds = suite[:1], 1
+	}
+	return run(ctx, relay{model: model, key: key, client: client}, tasks, rounds, bin, out, progress)
 }
 
-func run(ctx context.Context, base relay, tasks []task, bin string, out, progress io.Writer) (map[string]Score, error) {
+func run(ctx context.Context, base relay, tasks []task, rounds int, bin string, out, progress io.Writer) (map[string]Score, error) {
 	root, err := os.MkdirTemp("", "mouse-bench-")
 	if err != nil {
 		return nil, err
@@ -105,7 +111,7 @@ func run(ctx context.Context, base relay, tasks []task, bin string, out, progres
 	}
 	scores := map[string]Score{}
 	writer := json.NewEncoder(out)
-	for round := range len(agents) {
+	for round := range rounds {
 		for i, t := range tasks {
 			var seed [8]byte
 			rand.Read(seed[:])
@@ -137,6 +143,8 @@ func run(ctx context.Context, base relay, tasks []task, bin string, out, progres
 				}
 				s.Tokens += a.Input + a.Output
 				s.DurationMS += a.DurationMS
+				s.ActiveMS += a.DurationMS - a.RelayMS
+				s.CostUSD = totalCost(s.Attempts, s.CostUSD, a.CostUSD)
 				scores[name] = s
 			}
 		}
