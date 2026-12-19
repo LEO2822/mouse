@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,18 +27,39 @@ const (
 )
 
 type output struct {
-	Buffer    bytes.Buffer
-	truncated bool
+	data []byte
+	size int
 }
+
+const (
+	outputHead = 8 << 10
+	outputTail = 4 << 10
+)
 
 func (o *output) Write(p []byte) (int, error) {
 	n := len(p)
-	if n > maxOutput-o.Buffer.Len() {
-		p = p[:maxOutput-o.Buffer.Len()]
-		o.truncated = true
+	o.size += n
+	keep := min(n, maxOutput-len(o.data))
+	o.data = append(o.data, p[:keep]...)
+	if rest := p[keep:]; len(rest) > 0 {
+		// Reuse the end of the full buffer for late diagnostics.
+		tail := o.data[maxOutput-outputTail:]
+		if len(rest) >= len(tail) {
+			copy(tail, rest[len(rest)-len(tail):])
+		} else {
+			copy(tail, tail[len(rest):])
+			copy(tail[len(tail)-len(rest):], rest)
+		}
 	}
-	o.Buffer.Write(p)
 	return n, nil
+}
+
+func (o *output) String() string {
+	if o.size <= maxOutput {
+		return string(o.data)
+	}
+	return fmt.Sprintf("%s\n[output clipped: %d bytes omitted. Narrow the command for details.]\n%s",
+		o.data[:outputHead], o.size-outputHead-outputTail, o.data[maxOutput-outputTail:])
 }
 
 func isolation() bool {
@@ -53,7 +73,7 @@ func isolation() bool {
 func run(ctx context.Context, dir, command string, isolated bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	args := []string{"/bin/bash", "--noprofile", "--norc", "-c", command}
+	args := []string{"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command}
 	if isolated {
 		root, err := filepath.EvalSymlinks(dir)
 		if err != nil {
@@ -81,10 +101,7 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	if buf.truncated {
-		buf.Buffer.WriteString("\n[output clipped at 32 KiB]")
-	}
-	return buf.Buffer.String(), err
+	return buf.String(), err
 }
 
 func (d *directions) bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
