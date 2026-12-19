@@ -33,7 +33,7 @@ func (p Provider) complete(ctx context.Context, h []Message, send func(Event), c
 	defer stop()
 	msg, u, err := parse(r, func(s string) { send(Event{Delta: s}) })
 	if ctx.Err() != nil {
-		return Message{}, u, ctx.Err()
+		return Message{Role: "assistant", Text: msg.Text}, u, ctx.Err()
 	}
 	if err == nil && strings.TrimSpace(msg.Text) == "" && len(msg.Calls) == 0 {
 		err = errors.New("empty model reply")
