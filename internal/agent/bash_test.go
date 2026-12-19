@@ -2,12 +2,22 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func (d *directions) bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
+	args, _ := json.Marshal(bashInput{Command: cmd})
+	var turn Turn
+	if err := d.commands(ctx, dir, mode, []Call{{ID: "one", Args: string(args)}}, &turn, send); err != nil {
+		return err.Error(), false
+	}
+	return turn.Messages[0].Text, turn.Runs == 1
+}
 
 func TestBash(t *testing.T) {
 	d := t.TempDir()
@@ -17,11 +27,11 @@ func TestBash(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	if _, ran := bash(ctx, d, Restricted, "touch marker", no); ran {
+	if _, ran := new(directions).bash(ctx, d, Restricted, "touch marker", no); ran {
 		t.Fatal("ran denied command")
 	}
 	t.Setenv("OPENROUTER_API_KEY", "fake")
-	out, ran := bash(ctx, d, Full, "echo \"$OPENROUTER_API_KEY\"; exit 4", no)
+	out, ran := new(directions).bash(ctx, d, Full, "echo \"$OPENROUTER_API_KEY\"; exit 4", no)
 	if !ran || strings.Contains(out, "fake") || !strings.HasPrefix(out, "exit status 4") {
 		t.Fatal(out)
 	}
@@ -33,6 +43,34 @@ func TestBash(t *testing.T) {
 	defer cancel()
 	if _, e := run(short, d, "sleep 10 & wait", false); e != context.DeadlineExceeded {
 		t.Fatal(e)
+	}
+}
+
+func TestOutputKeepsLateErrors(t *testing.T) {
+	full := strings.Repeat("01234567", maxOutput/8)
+	var b output
+	b.Write([]byte(full))
+	if b.String() != full {
+		t.Fatal("changed output at the limit")
+	}
+	all := full + "failure near the end\n"
+	for _, chunk := range []int{1, 1023, maxOutput - 7, len(all)} {
+		var out output
+		for i := 0; i < len(all); i += chunk {
+			out.Write([]byte(all[i:min(i+chunk, len(all))]))
+		}
+		got := out.String()
+		if len(got) > maxOutput || !strings.HasPrefix(got, all[:outputHead]) ||
+			!strings.HasSuffix(got, all[len(all)-outputTail:]) || !strings.Contains(got, "20501 bytes omitted") {
+			t.Fatalf("incorrect clipping with chunk size %d", chunk)
+		}
+	}
+}
+
+func TestBashReportsPipelineFailure(t *testing.T) {
+	out, err := run(t.Context(), t.TempDir(), "(printf '%70000s' x; echo failure; exit 7) | cat", false)
+	if err == nil || err.Error() != "exit status 7" || !strings.HasSuffix(out, "failure\n") {
+		t.Fatalf("missing last error, length %d, status %v", len(out), err)
 	}
 }
 
@@ -64,7 +102,7 @@ func TestIsolation(t *testing.T) {
 		}
 	}
 	asked := false
-	_, ran := bash(ctx, d, Auto, "echo write > inside", func(e Event) {
+	_, ran := new(directions).bash(ctx, d, Auto, "echo write > inside", func(e Event) {
 		if e.Approval != nil {
 			asked = true
 			e.Approval <- false
@@ -76,7 +114,7 @@ func TestIsolation(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(d, "inside")); string(b) != "test" {
 		t.Fatal("unexpected write")
 	}
-	_, ran = bash(ctx, d, Auto, "echo write > inside", func(e Event) {
+	_, ran = new(directions).bash(ctx, d, Auto, "echo write > inside", func(e Event) {
 		if e.Approval != nil {
 			e.Approval <- true
 		}

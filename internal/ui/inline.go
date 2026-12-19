@@ -27,6 +27,10 @@ func destination(s string) (string, string, bool) {
 }
 
 func rich(s string, partial bool) string {
+	return spans(s, partial, 0)
+}
+
+func spans(s string, partial bool, depth int) string {
 	var out strings.Builder
 	for s != "" {
 		match := span.FindStringIndex(s)
@@ -86,6 +90,9 @@ func rich(s string, partial bool) string {
 		case "*":
 			style = style.Bold(false).Italic(true)
 		}
+		if marker != "`" && depth < 3 && span.MatchString(body) {
+			body = spans(body, partial && !closed, depth+1)
+		}
 		out.WriteString(style.Render(body))
 		s = rest
 	}
@@ -108,7 +115,14 @@ func paragraph(s string, partial bool) string {
 	}
 	for _, prefix := range []string{"- ", "* ", "+ "} {
 		if strings.HasPrefix(text, prefix) {
-			return indent + dim.Render("• ") + rich(text[2:], partial)
+			item := text[2:]
+			switch {
+			case strings.HasPrefix(item, "[ ] "):
+				return indent + dim.Render("☐ ") + rich(item[4:], partial)
+			case strings.HasPrefix(item, "[x] "), strings.HasPrefix(item, "[X] "):
+				return indent + mint.Render("☑ ") + rich(item[4:], partial)
+			}
+			return indent + dim.Render("• ") + rich(item, partial)
 		}
 	}
 	if strings.HasPrefix(text, "> ") {

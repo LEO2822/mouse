@@ -68,3 +68,20 @@ func TestFenceSpacing(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFencesAcrossFrames(t *testing.T) {
+	for _, mark := range []string{"~~~", "````", "   ````"} {
+		var tr transcript
+		source := mark + "md\n```\n| a | b |\n**literal**\n" + mark + "\n**done**"
+		var rows []string
+		for _, r := range source {
+			rows = append(rows, tr.feed(string(r), false, 60)...)
+			_ = tr.preview(60)
+		}
+		rows = append(rows, tr.feed("", true, 60)...)
+		got := sgr.ReplaceAllString(strings.Join(rows, "\n"), "")
+		if got != "  md\n  ```\n  | a | b |\n  **literal**\ndone" {
+			t.Errorf("%q: %q", mark, got)
+		}
+	}
+}

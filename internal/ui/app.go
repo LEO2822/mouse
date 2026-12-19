@@ -13,17 +13,21 @@ import (
 	"mouse/internal/auth"
 )
 
-const Version = "0.1.6"
+const Version = "0.1.9"
 
 type App struct {
 	account
 	editor
 	popup            menu
 	selectedProvider string
+	catalog          map[string]agent.Model
 	width, height    int
 	notice           string
 	busy             context.CancelFunc
 	turn             *active
+	queue            []submission
+	files            *fileMenu
+	stash            stash
 	interruptUntil   time.Time
 }
 
@@ -33,6 +37,10 @@ func New(root, dir string) (*App, error) {
 		return nil, err
 	}
 	m := &App{account: a, editor: newEditor(), width: 80, height: 24}
+	m.stash, err = openStash(root, dir)
+	if err != nil {
+		m.notice = "Could not load the stash"
+	}
 	m.resize(80)
 	if a.Provider == "" || a.Model == "" {
 		m.popup = providerMenu(true)
@@ -45,17 +53,41 @@ func (m *App) Init() tea.Cmd {
 }
 func (m *App) View() tea.View {
 	above := "\n"
-	if m.turn != nil {
-		above = m.turn.display(m.width, m.height) + "\n"
+	drafts := m.stashView()
+	picker := ""
+	if m.files != nil && len(m.files.rows) > 0 && (m.turn == nil || m.turn.approval == nil) {
+		picker = m.files.render(m.width, m.height-m.prompt.Height()+1)
 	}
+	if m.turn != nil {
+		queue := m.queueLine()
+		height := m.height - strings.Count(picker, "\n") - strings.Count(drafts, "\n")
+		height -= strings.Count(queue, "\n")
+		above = m.turn.display(m.width, height) + "\n" + queue
+	}
+	above += drafts
 	if m.notice != "" {
 		above += "  " + warn.Render(clip(m.notice, inner(m.width))) + "\n"
+	}
+	if picker != "" {
+		return m.render(above, picker)
+	}
+	if m.popup.title == "" && !m.masked && (m.turn == nil || m.turn.approval == nil) {
+		if paths := mentions(m.prompt.Value()); len(paths) > 0 {
+			above += "  " + dim.Render(clip("Attach · "+strings.Join(paths, ", "), inner(m.width))) + "\n"
+		}
 	}
 	mode := m.Mode
 	if mode == agent.Full {
 		mode = warn.Render(mode)
 	}
-	status := mode + dim.Render(" · "+clip(m.Model, max(4, m.width-len(m.Mode)-5)))
+	effort := ""
+	if m.Effort != "" && m.width > len(m.Mode)+len(m.Effort)+10 {
+		effort = " · " + clean(m.Effort)
+	}
+	status := mode + dim.Render(" · "+clip(m.Model, max(1, m.width-len(m.Mode)-len(effort)-4))+effort)
+	if m.Model != "" && !time.Now().Before(m.interruptUntil) {
+		status = m.withContext(status)
+	}
 	switch {
 	case m.turn != nil && !m.turn.stopping:
 		if time.Now().Before(m.interruptUntil) {
@@ -90,18 +122,45 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turn.rows = replyLines(m.turn.lines, m.width)
 			m.turn.prepareTail(m.width)
 		}
+	case fileList:
+		if m.files == v.target {
+			m.files.paths = v.paths
+			m.files.filter(m.files.query)
+		}
+		return m, nil
+	case copied:
+		if v.err != nil {
+			m.notice = "Clipboard unavailable"
+		} else {
+			m.notice = "Copied last reply"
+		}
+		return m, nil
 	case catalog:
 		m.busy()
 		m.busy = nil
-		if errors.Is(v.err, auth.ErrLogin) && v.name == auth.Router && os.Getenv("OPENROUTER_API_KEY") == "" {
+		if m.popup.title == efforts && v.err != nil {
+			m.popup = menu{}
+			if !errors.Is(v.err, context.Canceled) {
+				m.notice = clean(v.err.Error())
+			}
+		} else if errors.Is(v.err, auth.ErrLogin) && v.name == auth.Router && os.Getenv("OPENROUTER_API_KEY") == "" {
 			m.masked = true
 			m.notice = "Enter a valid OpenRouter key"
 		} else if v.err != nil {
 			m.notice = clean(v.err.Error())
 			m.popup = providerMenu(false)
 		} else {
-			m.popup = modelMenu(v.list, m.Model)
-			m.popup.caption = v.name
+			m.catalog = make(map[string]agent.Model, len(v.list))
+			for _, model := range v.list {
+				m.catalog[model.ID] = model
+			}
+			if m.popup.title == efforts {
+				m.keepModel()
+				m.openEffort()
+			} else {
+				m.popup = modelMenu(v.list, m.Model)
+				m.popup.caption = v.name
+			}
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(v)
@@ -110,27 +169,34 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.turn.tick()
 		}
 	case agent.Event:
+		if v.Steered != "" && !m.turn.stopping {
+			m.prompts.add(v.Steered)
+		}
+		if v.Approval != nil {
+			m.stash.open = false
+		}
 		return m, m.turn.receive(v, m.width, m.height)
 	case finished:
-		cmd := m.turn.finish(v, &m.history, m.width)
-		m.turn = nil
-		m.notice = ""
-		return m, cmd
+		return m, m.finishTurn(v)
 	default:
 		if _, pasted := msg.(tea.PasteMsg); pasted {
 			m.interruptUntil = time.Time{}
 		}
-		if m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
+		if !m.stash.open && m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
 			return m, m.typeInput(msg)
 		}
 	}
 	return m, nil
 }
 func (m *App) typeInput(msg tea.Msg) tea.Cmd {
+	row, col := m.prompt.Line(), m.prompt.Column()
 	prev := m.prompt.Value()
 	cmd := m.edit(msg)
 	query := m.prompt.Value()
 	if prev == query {
+		if row != m.prompt.Line() || col != m.prompt.Column() || m.prompt.HasSelection() {
+			m.files = nil
+		}
 		return cmd
 	}
 	m.notice = ""
@@ -142,7 +208,7 @@ func (m *App) typeInput(msg tea.Msg) tea.Cmd {
 			m.popup = menu{}
 		}
 	}
-	return cmd
+	return tea.Batch(cmd, m.suggestFiles())
 }
 
 func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
@@ -157,6 +223,9 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 		if key == "esc" || key == "ctrl+c" {
 			m.busy()
 		}
+		return nil
+	}
+	if m.stashKey(key) || m.fileKey(key) {
 		return nil
 	}
 	if m.turn != nil {
@@ -179,12 +248,38 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		}
-		if key == "enter" {
-			m.notice = "Draft saved here. Press enter when the reply finishes."
+		if key == "ctrl+g" && len(m.queue) > 0 {
+			m.editQueued()
+			return nil
+		}
+		if key == "up" && t.steering != nil && m.prompt.Value() == "" {
+			select {
+			case <-t.inbox:
+				m.prompt.SetValue(t.steering.text)
+				t.steering = nil
+				m.prompts.reset()
+				m.notice = ""
+			default:
+			}
+			return nil
+		}
+		if key == "enter" || key == "ctrl+t" {
+			m.followUp(key == "enter")
 			return nil
 		}
 	}
+	if m.popup.parent != nil && (key == "esc" || key == "left" && m.prompt.Value() == "") {
+		parent := m.popup.parent
+		m.popup = parent.picker
+		m.prompt.SetValue(parent.query)
+		return nil
+	}
 	switch key {
+	case "right":
+		if m.popup.title == models && m.prompt.Column() == len([]rune(m.prompt.Value())) {
+			m.pickModelEffort()
+			return nil
+		}
 	case "ctrl+c", "ctrl+d":
 		if m.turn == nil {
 			return tea.Quit
@@ -247,9 +342,13 @@ func (m *App) submit() tea.Cmd {
 		}
 		row := rows[m.popup.pos]
 		title := m.popup.title
+		parent := m.popup.parent
 		m.popup = menu{}
 		m.prompts.reset()
 		m.prompt.Reset()
+		if parent != nil {
+			return m.selectModel(parent.model, row.id)
+		}
 		return m.choose(title, row)
 	}
 	if strings.TrimSpace(input) == "" {
@@ -260,9 +359,13 @@ func (m *App) submit() tea.Cmd {
 		m.prompt.Reset()
 		return nil
 	}
+	draft, ok := m.prepare(input)
+	if !ok {
+		return nil
+	}
 	m.prompts.add(input)
 	m.prompt.Reset()
 	var cmd tea.Cmd
-	m.turn, cmd = startTurn(m.account, input, m.width)
+	m.turn, cmd = draft.start(m.account, m.width)
 	return cmd
 }
