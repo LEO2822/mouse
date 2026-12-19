@@ -92,7 +92,7 @@ func TestAttemptCutoffsVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reason := range []error{errTimeout, errBudget, context.Canceled} {
+	for _, reason := range []error{errTimeout, errBudget, errContent, context.Canceled} {
 		t.Run(reason.Error(), func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
@@ -107,7 +107,7 @@ func TestAttemptCutoffsVM(t *testing.T) {
 			})}
 			a := attempt{Agent: "mouse", Prompt: "solve"}
 			err := a.evaluate(ctx, &r, bin, nil)
-			if reason == context.Canceled {
+			if reason == context.Canceled || reason == errContent {
 				if !errors.Is(err, reason) {
 					t.Fatal(err)
 				}

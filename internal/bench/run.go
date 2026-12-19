@@ -31,6 +31,7 @@ type attempt struct {
 
 type Score struct {
 	Passed, Attempts, Tokens int
+	BudgetFailures, Timeouts int
 	DurationMS               int64
 	ActiveMS                 int64
 }
@@ -62,8 +63,11 @@ func (a *attempt) evaluate(ctx context.Context, r *relay, dir string, cases []sa
 	f, err := r.solve(ctx, dir, a.Agent, a.Prompt)
 	a.usage = r.usage
 	if err != nil {
-		if errors.Is(err, errBudget) || errors.Is(err, errContent) || errors.Is(err, errTimeout) {
-			a.Detail = err.Error()
+		if errors.Is(err, errBudget) || errors.Is(err, errTimeout) {
+			a.Detail = errBudget.Error()
+			if errors.Is(err, errTimeout) {
+				a.Detail = errTimeout.Error()
+			}
 			return nil
 		}
 		return err
@@ -148,8 +152,13 @@ func run(ctx context.Context, base relay, tasks []task, rounds int, bin string, 
 				}
 				s := scores[name]
 				s.Attempts++
-				if a.Status == "pass" {
+				switch {
+				case a.Status == "pass":
 					s.Passed++
+				case a.Detail == errBudget.Error():
+					s.BudgetFailures++
+				case a.Detail == errTimeout.Error():
+					s.Timeouts++
 				}
 				s.Tokens += a.Input + a.Output
 				s.DurationMS += a.DurationMS

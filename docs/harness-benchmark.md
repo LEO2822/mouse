@@ -83,12 +83,17 @@ Each candidate gets up to 64 KiB of source. A crash, wrong answer, missing submi
 The grader allows one CPU second, five elapsed seconds and 128 MiB of address space per case.
 
 Each attempt allows five minutes of active time, 16 model requests and 4,096 output tokens per request.
-The controller checks output limits and the 200,000 total token limit after generation. A rejected reply still uses plan allowance.
+The controller checks the output limit and the 200,000 total token limit after generation. A rejected reply still uses plan allowance.
+All input counts, including cached instructions, tool definitions and extra requests. Larger prompts can reach the same budget earlier.
+Report budget failures and timeouts next to the pass rate. A result measures performance within these limits.
+Unsupported input, including non-text content, invalidates the comparison for every client.
 A model request times out after 90 seconds. Missing usage, a changed model, service errors or VM setup errors stop the comparison without a final score.
 There is no automatic retry or resume. Keep incomplete logs separate.
 
 The runner writes one private JSON record per attempt under `dist/`. Use `--out` for a new path. Existing files are never overwritten.
 Records include the requested and served model, prompt, seed, binary and source hashes, submitted source when available, bounded diagnostics and usage. Treat logs as sensitive.
+`PeakTools` counts the most local tools offered in one request. `FilteredTools` counts blocked declarations across requests, including repeats.
+Check these fields when diagnosing a missing tool. The clients keep their own tool schemas and validation rules.
 
 Check a completed log locally with `./dist/mousebench --audit dist/results-EXAMPLE.jsonl`.
 The audit checks the schedule, inputs, executables, model, submitted source hashes and usage. It makes no model calls.
@@ -100,6 +105,7 @@ The final JSON contains totals per harness. Compare passes first. Use elapsed ti
 | Field | Meaning |
 | --- | --- |
 | Passed / Attempts | Solved tasks out of all scheduled attempts |
+| BudgetFailures / Timeouts | Counts of attempts lost to the shared budgets or time limit |
 | DurationMS | Elapsed milliseconds after guest setup |
 | ActiveMS | Elapsed milliseconds excluding the model relay |
 | Tokens | Reported input plus output, including cached input |

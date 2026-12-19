@@ -80,7 +80,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	boot.Stop()
 	start := time.Now()
 	var relayTime time.Duration
-	timer := time.AfterFunc(5*time.Minute, func() { cancel(errTimeout) })
+	timer := time.AfterFunc(activeLimit, func() { cancel(errTimeout) })
 	defer func() {
 		timer.Stop()
 		r.DurationMS = time.Since(start).Milliseconds()
@@ -106,7 +106,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		begin := time.Now()
 		data, e := r.exchange(ctx, f.Request)
 		relayTime += time.Since(begin)
-		timer.Reset(5*time.Minute + relayTime - time.Since(start))
+		timer.Reset(activeLimit + relayTime - time.Since(start))
 		if e != nil {
 			return result, e
 		}

@@ -19,6 +19,8 @@ type Audit struct {
 
 type observation struct {
 	Round, Task, Participant, Requests, Input, Output int
+	PeakTools, FilteredTools                          int
+	BudgetFailure, Timeout                            bool
 	ActiveMS                                          int64
 	Pass                                              bool
 }
@@ -71,12 +73,13 @@ func Inspect(in io.Reader) (Audit, error) {
 		if a.Source != "" && (len(a.Source) > maxSource || fmt.Sprintf("%x", sha256.Sum256([]byte(a.Source))) != a.SourceSHA256) {
 			return Audit{}, fmt.Errorf("invalid submission in record %d", n+1)
 		}
-		if a.Status == "pass" && (a.Source == "" || a.Detail != "" || a.Input > tokenCap || a.Output > tokenCap || a.Input+a.Output > tokenCap) {
+		if a.Status == "pass" && (a.Source == "" || a.Detail != "" || a.Input > tokenCap || a.Output > replyCap*a.Requests || a.Input+a.Output > tokenCap || a.DurationMS-a.RelayMS > activeLimit.Milliseconds()) {
 			return Audit{}, fmt.Errorf("invalid pass in record %d", n+1)
 		}
 		audit.Trials = append(audit.Trials, observation{
 			Round: a.Round, Task: i + 1, Participant: names[who] + 1, Requests: a.Requests,
 			Input: a.Input, Output: a.Output, ActiveMS: a.DurationMS - a.RelayMS, Pass: a.Status == "pass",
+			PeakTools: a.PeakTools, FilteredTools: a.FilteredTools, BudgetFailure: a.Detail == errBudget.Error(), Timeout: a.Detail == errTimeout.Error(),
 		})
 	}
 	if err := scan.Err(); err != nil {
