@@ -19,7 +19,7 @@ type Audit struct {
 
 type observation struct {
 	Round, Task, Participant, Requests, Input, Output int
-	PeakTools, FilteredTools                          int
+	PeakTools, FilteredTools                          int `json:",omitempty"`
 	BudgetFailure, Timeout                            bool
 	ActiveMS                                          int64
 	Pass                                              bool
