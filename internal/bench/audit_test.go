@@ -42,6 +42,9 @@ func TestInspect(t *testing.T) {
 		if len(a.Trials) != len(rows) || a.Pilot != (len(rows) == 3) || a.Trials[0].ActiveMS != 45 || a.Trials[0].Participant == a.Trials[1].Participant || (!a.Pilot && a.Trials[1].Participant != a.Trials[3].Participant) {
 			t.Fatal("wrong anonymized schedule")
 		}
+		if !a.Trials[0].ToolsMeasured || a.Trials[0].FilteredTools != 0 {
+			t.Fatal("missing explicit zero")
+		}
 		raw, _ := json.Marshal(a)
 		for _, s := range []string{rows[0].Source, rows[0].Prompt, rows[0].BinarySHA256, "fixed", "Seed", "Agent", "Log", "Source"} {
 			if bytes.Contains(raw, []byte(s)) {
@@ -74,5 +77,29 @@ func TestInspect(t *testing.T) {
 		rows := append([]attempt{}, records...)
 		mutate(&rows[3])
 		check(rows, false)
+	}
+}
+
+func TestReviewerSeesOnlyGroups(t *testing.T) {
+	a := Audit{Pilot: true, Trials: []observation{
+		{Participant: 1, Pass: true, ToolsMeasured: true, PeakTools: 1, Input: 12345},
+		{Participant: 2, Timeout: true, ToolsMeasured: true, PeakTools: 17, FilteredTools: 1},
+		{Participant: 3, BudgetFailure: true},
+	}}
+	s := a.Summary()
+	if len(s.Positions) != 1 || s.Positions[0] != (position{Attempts: 3, Passed: 1, Timeouts: 1, BudgetFailures: 1}) || s.FilteredTrials != 1 || s.UnmeasuredTrials != 1 {
+		t.Fatal(s)
+	}
+	b, _ := json.Marshal(s)
+	for _, leak := range []string{"Participant", "Tool", "12345", "ActiveMS", "Requests", "Input", "Output"} {
+		if bytes.Contains(b, []byte(leak)) {
+			t.Fatalf("%s leaked in %s", leak, b)
+		}
+	}
+	a.Pilot = false
+	a.Trials = append(a.Trials, a.Trials...)
+	p := a.Summary().Positions
+	if len(p) != 3 || p[0].Passed != 2 || p[1].Timeouts != 2 || p[2].BudgetFailures != 2 {
+		t.Fatal(p)
 	}
 }

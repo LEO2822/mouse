@@ -42,7 +42,7 @@ func TestReviewIsolation(t *testing.T) {
 				}
 				return []byte(tc.status), nil
 			}
-			if !bytes.Contains(data, []byte(`"Pilot":true`)) {
+			if !bytes.Contains(data, []byte(`"Pilot":true`)) || bytes.Contains(data, []byte(`"Trials"`)) || !bytes.Contains(data, []byte(`"Positions"`)) {
 				t.Fatal("missing anonymous report")
 			}
 			for _, arg := range []string{"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "dontAsk"} {

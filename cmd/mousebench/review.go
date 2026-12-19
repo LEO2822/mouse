@@ -14,9 +14,8 @@ import (
 	"mouse/internal/bench"
 )
 
-const instructions = `Audit a coding harness experiment. The controller checked the schedule, shared task prompts, seeds, executable hashes, model and usage. The rows are anonymous and in run order.
-ActiveMS excludes model time. Input counts each client's own instructions, tool schemas and repeated history. PeakTools counts available tools, not calls. Missing counts are unknown.
-Check for limits, filtering and order effects. Do not change scores, infer identities or name a winner. A pilot checks connectivity only. Give up to three plain English bullets, 60 words total.`
+const instructions = `Review a coding harness experiment. The controller checked matching tasks, seeds, executables, model and usage. A pilot combines all participants into one total and checks connectivity only. A full run groups outcomes by first, second or third position, rotating clients evenly. FilteredTrials counts trials with tools removed. UnmeasuredTrials lacks filtering data.
+Flag any limit, filtering or run order concerns. Do not change scores or name a winner. Give up to three plain English bullets, 60 words total.`
 
 func review(report bench.Audit, model string) (string, error) {
 	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`).MatchString(model) {
@@ -62,7 +61,7 @@ func ask(report bench.Audit, model string, run func([]byte, ...string) ([]byte, 
 	if err != nil || json.Unmarshal(status, &account) != nil || !account.LoggedIn || account.AuthMethod != "claude.ai" || account.APIProvider != "firstParty" || account.SubscriptionType == "" {
 		return "", errors.New("sign in to the native review client with your subscription")
 	}
-	body, err := json.Marshal(map[string]any{"audit": report, "limits": bench.Limits()})
+	body, err := json.Marshal(map[string]any{"audit": report.Summary(), "limits": bench.Limits()})
 	if err != nil {
 		return "", err
 	}

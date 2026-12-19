@@ -119,7 +119,9 @@ Use the existing Claude Code sign-in on the Mac for a second opinion. Pass an ex
 ./dist/mousebench --audit dist/results-EXAMPLE.jsonl --review-with claude-fable-5-2
 ```
 
-This runs the local checks first. It sends only the numeric limits and anonymous observations to the official client.
+This runs the local checks first. The official client receives the limits, the number of trials with filtering and grouped outcomes.
+The pilot combines everyone. A full run groups outcomes by first, second and third position. Each group contains all three harnesses.
+Individual times, tool counts, token use, prompts, code, names and logs stay out of the review request.
 The reviewer runs with tools disabled in an empty directory. Its advice cannot change a grade.
 The client must report an active subscription and confirm the requested model. The command does not read its credentials.
 
