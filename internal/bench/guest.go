@@ -14,7 +14,7 @@ import (
 //go:embed guest.py
 var guestScript string
 
-var paths = map[string]string{"mouse": "/v1/chat/completions", "codex": "/v1/responses", "claude": "/v1/messages"}
+var paths = map[string]string{"mouse": "/v1/responses", "codex": "/v1/responses", "claude": "/v1/messages"}
 var errTimeout = errors.New("attempt timeout")
 
 type frame struct {

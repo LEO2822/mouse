@@ -53,10 +53,9 @@ url = "http://127.0.0.1:8123"
 server = HTTPServer(("127.0.0.1", 8123), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 if agent == "mouse":
-    os.environ["OPENROUTER_API_KEY"] = "offline"
     config = home / ".config/mouse/config.json"
     config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"Provider": "OpenRouter", "Model": model}))
+    config.write_text(json.dumps({"Provider": "ChatGPT", "Model": model}))
     args = ["--run", "--full-access"]
 elif agent == "codex":
     provider = (

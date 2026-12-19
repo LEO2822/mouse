@@ -15,9 +15,13 @@ func (p Provider) Complete(ctx context.Context, h []Message, send func(Event)) (
 }
 
 func (p Provider) complete(ctx context.Context, h []Message, send func(Event), compact bool) (Message, Usage, error) {
-	key, err := p.Store.Token(ctx, p.Name)
-	if err != nil {
-		return Message{}, Usage{}, err
+	var key string
+	if benchmarkGuest != "1" {
+		var err error
+		key, err = p.Store.Token(ctx, p.Name)
+		if err != nil {
+			return Message{}, Usage{}, err
+		}
 	}
 	path, body := p.requestBody(h, compact)
 	parse := routerStream

@@ -38,7 +38,7 @@ func TestFullRehearsalVM(t *testing.T) {
 			t.Fatalf("attempt %d: wrong task", index)
 		}
 		for name, path := range paths {
-			if !strings.HasSuffix(req.URL.Path, path) {
+			if !strings.HasSuffix(req.URL.Path, path) || !identifies(name, body) {
 				continue
 			}
 			script := string(ref) + "\nsolve = " + task.name
