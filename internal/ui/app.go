@@ -27,6 +27,7 @@ type App struct {
 	turn             *active
 	queue            []submission
 	files            *fileMenu
+	stash            stash
 	interruptUntil   time.Time
 }
 
@@ -36,6 +37,10 @@ func New(root, dir string) (*App, error) {
 		return nil, err
 	}
 	m := &App{account: a, editor: newEditor(), width: 80, height: 24}
+	m.stash, err = openStash(root, dir)
+	if err != nil {
+		m.notice = "Could not load the stash"
+	}
 	m.resize(80)
 	if a.Provider == "" || a.Model == "" {
 		m.popup = providerMenu(true)
@@ -48,18 +53,20 @@ func (m *App) Init() tea.Cmd {
 }
 func (m *App) View() tea.View {
 	above := "\n"
+	drafts := m.stashView()
 	picker := ""
 	if m.files != nil && len(m.files.rows) > 0 && (m.turn == nil || m.turn.approval == nil) {
 		picker = m.files.render(m.width, m.height-m.prompt.Height()+1)
 	}
 	if m.turn != nil {
 		queue := m.queueLine()
-		height := m.height - strings.Count(picker, "\n")
+		height := m.height - strings.Count(picker, "\n") - strings.Count(drafts, "\n")
 		if queue != "" {
 			height--
 		}
 		above = m.turn.display(m.width, height) + "\n" + queue
 	}
+	above += drafts
 	if m.notice != "" {
 		above += "  " + warn.Render(clip(m.notice, inner(m.width))) + "\n"
 	}
@@ -164,6 +171,9 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.turn.tick()
 		}
 	case agent.Event:
+		if v.Approval != nil {
+			m.stash.open = false
+		}
 		return m, m.turn.receive(v, m.width, m.height)
 	case finished:
 		return m, m.finishTurn(v)
@@ -171,7 +181,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, pasted := msg.(tea.PasteMsg); pasted {
 			m.interruptUntil = time.Time{}
 		}
-		if m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
+		if !m.stash.open && m.busy == nil && (m.turn == nil || m.turn.approval == nil) {
 			return m, m.typeInput(msg)
 		}
 	}
@@ -214,7 +224,7 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	if m.fileKey(key) {
+	if m.stashKey(key) || m.fileKey(key) {
 		return nil
 	}
 	if m.turn != nil {
