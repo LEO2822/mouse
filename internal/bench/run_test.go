@@ -17,8 +17,8 @@ func TestPilotVM(t *testing.T) {
 	}
 	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(req.Body)
-		for name, path := range paths {
-			if strings.HasSuffix(req.URL.Path, path) {
+		for name := range paths {
+			if req.URL.Path == "/v1/responses" && identifies(name, body) {
 				index := 0
 				if bytes.Contains(body, []byte("return sum(xs)")) {
 					index = 1
@@ -43,7 +43,7 @@ func TestPilotVM(t *testing.T) {
 		}
 		return n
 	}}
-	scores, err := run(t.Context(), relay{key: "test-only-key", model: "openai/gpt-5.2", client: client}, []task{sum}, 3, "../../dist/bench", &log, os.Stderr)
+	scores, err := run(t.Context(), relay{token: testToken, model: "test", client: client}, []task{sum}, 3, "../../dist/bench", &log, os.Stderr)
 	if err != nil {
 		t.Fatalf("%v %.600s", err, log.String())
 	}
@@ -70,10 +70,16 @@ func TestPilotVM(t *testing.T) {
 }
 
 func TestNoImplicitLiveRun(t *testing.T) {
-	for _, pair := range [][2]string{{"test/model:online", "key"}, {"test/model", ""}, {"", "key"}} {
-		scores, err := Run(t.Context(), pair[0], pair[1], "unused", false, io.Discard, io.Discard)
-		if scores != nil || err == nil || !strings.Contains(err.Error(), "OPENROUTER_API_KEY") {
-			t.Fatal(pair, err)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "ignored")
+	if _, err := Run(t.Context(), "fixed", "unused", true, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "/provider") {
+		t.Fatal("missing plan should fail before staging", err)
+	}
+	for _, model := range []string{"test/model:online", "test/model", "auto", "", "bad\nmodel"} {
+		scores, err := Run(t.Context(), model, "unused", false, io.Discard, io.Discard)
+		if scores != nil || err == nil || !strings.Contains(err.Error(), "fixed plan model") {
+			t.Fatal(model, err)
 		}
 	}
 }

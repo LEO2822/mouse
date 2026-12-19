@@ -14,12 +14,13 @@ import (
 //go:embed guest.py
 var guestScript string
 
-var paths = map[string]string{"mouse": "/v1/chat/completions", "codex": "/v1/responses", "claude": "/v1/messages"}
+var paths = map[string]string{"mouse": "/v1/responses", "codex": "/v1/responses", "claude": "/v1/messages"}
 var errTimeout = errors.New("attempt timeout")
 
 type frame struct {
 	Request, Source []byte
 	Ready, Done     bool
+	ProtocolError   bool
 	Exit            int
 	Log             string
 }
@@ -33,7 +34,6 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	defer cancel(nil)
 	boot := time.AfterFunc(time.Minute, func() { cancel(errors.New("guest startup timeout")) })
 	defer boot.Stop()
-	r.path = paths[agent]
 	cmd, cleanup := virtualMachine(ctx, guestScript, "--tmpfs", "/home:size=256m", "--mount", "type=bind,source="+bin+",target=/opt/bench,readonly")
 	var diagnostic bounded
 	cmd.Stderr = &diagnostic
@@ -68,7 +68,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		}
 	}()
 	writer := json.NewEncoder(in)
-	if err = writer.Encode([]string{agent, r.model, prompt, r.path}); err != nil {
+	if err = writer.Encode([]string{agent, r.model, prompt, paths[agent]}); err != nil {
 		return result, err
 	}
 	s := bufio.NewScanner(out)
@@ -80,7 +80,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	boot.Stop()
 	start := time.Now()
 	var relayTime time.Duration
-	timer := time.AfterFunc(5*time.Minute, func() { cancel(errTimeout) })
+	timer := time.AfterFunc(activeLimit, func() { cancel(errTimeout) })
 	defer func() {
 		timer.Stop()
 		r.DurationMS = time.Since(start).Milliseconds()
@@ -94,6 +94,9 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		if json.Unmarshal(s.Bytes(), &f) != nil {
 			return result, errors.New("invalid guest message")
 		}
+		if f.ProtocolError {
+			return result, errors.New("unsupported guest protocol")
+		}
 		if f.Done {
 			return f, nil
 		}
@@ -103,7 +106,7 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		begin := time.Now()
 		data, e := r.exchange(ctx, f.Request)
 		relayTime += time.Since(begin)
-		timer.Reset(5*time.Minute + relayTime - time.Since(start))
+		timer.Reset(activeLimit + relayTime - time.Since(start))
 		if e != nil {
 			return result, e
 		}

@@ -37,8 +37,8 @@ func TestFullRehearsalVM(t *testing.T) {
 		if step == 0 && !bytes.Contains(body, []byte(task.spec)) {
 			t.Fatalf("attempt %d: wrong task", index)
 		}
-		for name, path := range paths {
-			if !strings.HasSuffix(req.URL.Path, path) {
+		for name := range paths {
+			if req.URL.Path != "/v1/responses" || !identifies(name, body) {
 				continue
 			}
 			script := string(ref) + "\nsolve = " + task.name
@@ -52,12 +52,16 @@ func TestFullRehearsalVM(t *testing.T) {
 		return nil, fmt.Errorf("unexpected endpoint %s", req.URL.Path)
 	})}
 	var records bytes.Buffer
-	scores, err := run(t.Context(), relay{key: "test-only-key", model: "openai/gpt-5.2", client: client}, suite, 3, "../../dist/bench", &records, os.Stderr)
+	scores, err := run(t.Context(), relay{token: testToken, model: "test", client: client}, suite, 3, "../../dist/bench", &records, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if calls != 180 {
 		t.Fatalf("got %d requests", calls)
+	}
+	report, err := Inspect(bytes.NewReader(records.Bytes()))
+	if err != nil || report.Pilot || len(report.Trials) != 90 {
+		t.Fatalf("rehearsal audit: %v, %d rows", err, len(report.Trials))
 	}
 	dec := json.NewDecoder(&records)
 	var seed uint64
@@ -74,6 +78,9 @@ func TestFullRehearsalVM(t *testing.T) {
 		}
 		if a.Agent != agents[(round+task+position)%3] || a.Round != round+1 || a.Task != suite[task].name || a.Seed != seed || a.Status != expected || a.Requests != 2 {
 			t.Errorf("attempt %d: %s %s %s %q", i, a.Agent, a.Task, a.Status, a.Detail)
+		}
+		if a.PeakTools != report.Trials[i].PeakTools || (a.Agent == "mouse" && a.PeakTools != 1) || (a.Agent != "mouse" && a.PeakTools < 2) {
+			t.Errorf("attempt %d: unexpected tool count %d for %s", i, a.PeakTools, a.Agent)
 		}
 	}
 	for _, name := range agents {
@@ -92,22 +99,22 @@ func TestAttemptCutoffsVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reason := range []error{errTimeout, errBudget, context.Canceled} {
+	for _, reason := range []error{errTimeout, errBudget, errContent, context.Canceled} {
 		t.Run(reason.Error(), func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
-			r := relay{key: "test-only-key", model: "test/model"}
+			r := relay{token: testToken, model: "test"}
 			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 				if reason != errBudget {
 					cancel(reason)
 					return nil, ctx.Err()
 				}
-				data := `data: {"usage":{"prompt_tokens":200000,"completion_tokens":10}}`
+				data := `data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":200000,"output_tokens":10}}}`
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 			})}
 			a := attempt{Agent: "mouse", Prompt: "solve"}
 			err := a.evaluate(ctx, &r, bin, nil)
-			if reason == context.Canceled {
+			if reason == context.Canceled || reason == errContent {
 				if !errors.Is(err, reason) {
 					t.Fatal(err)
 				}
