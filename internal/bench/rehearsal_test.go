@@ -59,6 +59,10 @@ func TestFullRehearsalVM(t *testing.T) {
 	if calls != 180 {
 		t.Fatalf("got %d requests", calls)
 	}
+	report, err := Inspect(bytes.NewReader(records.Bytes()))
+	if err != nil || report.Pilot || len(report.Trials) != 90 {
+		t.Fatalf("rehearsal audit: %v, %d rows", err, len(report.Trials))
+	}
 	dec := json.NewDecoder(&records)
 	var seed uint64
 	for i := range 90 {
@@ -74,6 +78,9 @@ func TestFullRehearsalVM(t *testing.T) {
 		}
 		if a.Agent != agents[(round+task+position)%3] || a.Round != round+1 || a.Task != suite[task].name || a.Seed != seed || a.Status != expected || a.Requests != 2 {
 			t.Errorf("attempt %d: %s %s %s %q", i, a.Agent, a.Task, a.Status, a.Detail)
+		}
+		if a.PeakTools != report.Trials[i].PeakTools || (a.Agent == "mouse" && a.PeakTools != 1) || (a.Agent != "mouse" && a.PeakTools < 2) {
+			t.Errorf("attempt %d: unexpected tool count %d for %s", i, a.PeakTools, a.Agent)
 		}
 	}
 	for _, name := range agents {
