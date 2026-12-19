@@ -112,7 +112,7 @@ func TestContextIndicator(t *testing.T) {
 		}
 	}
 	check("~30% context")
-	m.turn, _ = startTurn(m.account, strings.Repeat("a", 400), 80)
+	m.turn, _ = submission{text: strings.Repeat("a", 400)}.start(m.account, 80)
 	defer m.turn.cancel()
 	check("~40% context")
 	m.turn.receive(agent.Event{ContextTokens: 800}, 80, 24)

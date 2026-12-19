@@ -44,7 +44,8 @@ func (t *active) tick() tea.Cmd {
 	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
 }
 
-func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
+func (s submission) start(a account, w int) (*active, tea.Cmd) {
+	prompt := s.text + s.files
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
 	t.done = ctx.Done()
@@ -73,11 +74,11 @@ func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 				return
 			}
 			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, send)
-			t.events <- finished{turn, err}
+			t.events <- finished{s.forHistory(turn), err}
 		}()
 		return t.wait()
 	}
-	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(prompt, w)+"\n"), launch))
+	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(s.text, w)+"\n"), launch))
 }
 
 func (t *active) prepareTail(w int) {

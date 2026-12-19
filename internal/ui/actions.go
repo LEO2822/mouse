@@ -124,7 +124,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				return nil
 			}
 			var cmd tea.Cmd
-			m.turn, cmd = startTurn(m.account, row.id, m.width)
+			m.turn, cmd = submission{text: row.id}.start(m.account, m.width)
 			return cmd
 		case "/copy":
 			return m.copyReply(clipboard.WriteAll)
