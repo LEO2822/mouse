@@ -38,7 +38,7 @@ func TestFullRehearsalVM(t *testing.T) {
 			t.Fatalf("attempt %d: wrong task", index)
 		}
 		for name := range paths {
-			if req.URL.Path != "/api/v1/responses" || !identifies(name, body) {
+			if req.URL.Path != "/v1/responses" || !identifies(name, body) {
 				continue
 			}
 			script := string(ref) + "\nsolve = " + task.name
@@ -52,7 +52,7 @@ func TestFullRehearsalVM(t *testing.T) {
 		return nil, fmt.Errorf("unexpected endpoint %s", req.URL.Path)
 	})}
 	var records bytes.Buffer
-	scores, err := run(t.Context(), relay{key: "test-only-key", model: "openai/gpt-5.2", client: client}, suite, 3, "../../dist/bench", &records, os.Stderr)
+	scores, err := run(t.Context(), relay{token: testToken, model: "test", client: client}, suite, 3, "../../dist/bench", &records, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,13 +96,13 @@ func TestAttemptCutoffsVM(t *testing.T) {
 		t.Run(reason.Error(), func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
-			r := relay{key: "test-only-key", model: "test/model"}
+			r := relay{token: testToken, model: "test"}
 			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 				if reason != errBudget {
 					cancel(reason)
 					return nil, ctx.Err()
 				}
-				data := `data: {"usage":{"prompt_tokens":200000,"completion_tokens":10}}`
+				data := `data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":200000,"output_tokens":10}}}`
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 			})}
 			a := attempt{Agent: "mouse", Prompt: "solve"}

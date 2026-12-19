@@ -14,12 +14,12 @@ import (
 
 var fake = map[string][]string{
 	"mouse": {
-		`data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5},"output":[{"type":"function_call","call_id":"call_a","namespace":"local","name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\",\"independent_read\":false}"}]}}
+		`data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":100,"output_tokens":5},"output":[{"type":"function_call","call_id":"call_a","namespace":"local","name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\",\"independent_read\":false}"}]}}
 
 `,
 		`data: {"type":"response.output_text.delta","delta":"done"}
 
-data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5},"output":[]}}
+data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":100,"output_tokens":5},"output":[]}}
 
 `},
 	"codex": {
@@ -27,17 +27,17 @@ data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"outp
 data: {"type":"response.created","response":{"id":"resp_1"}}
 
 event: response.output_item.done
-data: {"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}","call_id":"call_a","id":"fc_a"}}
+data: {"type":"response.output_item.done","item":{"type":"function_call","namespace":"functions","name":"exec_command","arguments":"{\"cmd\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}","call_id":"call_a","id":"fc_a"}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `,
 		`event: response.output_item.done
 data: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_2","status":"completed","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
+data: {"type":"response.completed","response":{"id":"resp_2","status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `},
 	"claude": {
@@ -69,7 +69,7 @@ func TestGuestVM(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 			defer cancel()
-			r := relay{key: "test-only-key", model: "openai/gpt-5.2"}
+			r := relay{token: testToken, model: "test"}
 			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 				body, _ := io.ReadAll(req.Body)
 				if !identifies(name, body) {
@@ -105,7 +105,7 @@ func TestGuestBoundariesVM(t *testing.T) {
 		{"provider failure", "", 503, true},
 	} {
 		t.Run(check.name, func(t *testing.T) {
-			r := relay{key: "test-only-key", model: "example/model"}
+			r := relay{token: testToken, model: "test"}
 			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 				reply := fake["mouse"][min(r.Requests-1, 1)]
 				reply = strings.ReplaceAll(reply, "echo 'def solve(xs): return sum(xs)' > solution.py", check.cmd)

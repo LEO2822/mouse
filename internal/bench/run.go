@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"mouse/internal/auth"
 )
 
 var agents = []string{"mouse", "codex", "claude"}
@@ -31,7 +33,6 @@ type Score struct {
 	Passed, Attempts, Tokens int
 	DurationMS               int64
 	ActiveMS                 int64
-	CostUSD                  *float64
 }
 
 func stage(root, bin, name string) (string, error) {
@@ -84,16 +85,25 @@ func (a *attempt) evaluate(ctx context.Context, r *relay, dir string, cases []sa
 	return err
 }
 
-func Run(ctx context.Context, model, key, bin string, pilot bool, out io.Writer, progress io.Writer) (map[string]Score, error) {
-	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$`).MatchString(model) || model == "openrouter/auto" || model == "openrouter/free" || key == "" {
-		return nil, errors.New("set OPENROUTER_API_KEY and supply a provider/model ID without plugins")
+func Run(ctx context.Context, model, bin string, pilot bool, out io.Writer, progress io.Writer) (map[string]Score, error) {
+	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`).MatchString(model) || model == "auto" {
+		return nil, errors.New("select a fixed plan model ID without a provider prefix")
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	store := auth.Store{Dir: filepath.Join(root, "mouse")}
+	token := func(ctx context.Context) (string, error) { return store.Token(ctx, auth.Chat) }
+	if _, err := token(ctx); err != nil {
+		return nil, fmt.Errorf("connect the plan with /provider in Mouse: %w", err)
 	}
 	client := &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	tasks, rounds := suite, len(agents)
 	if pilot {
 		tasks, rounds = suite[:1], 1
 	}
-	return run(ctx, relay{model: model, key: key, client: client}, tasks, rounds, bin, out, progress)
+	return run(ctx, relay{model: model, token: token, client: client}, tasks, rounds, bin, out, progress)
 }
 
 func run(ctx context.Context, base relay, tasks []task, rounds int, bin string, out, progress io.Writer) (map[string]Score, error) {
@@ -144,7 +154,6 @@ func run(ctx context.Context, base relay, tasks []task, rounds int, bin string, 
 				s.Tokens += a.Input + a.Output
 				s.DurationMS += a.DurationMS
 				s.ActiveMS += a.DurationMS - a.RelayMS
-				s.CostUSD = totalCost(s.Attempts, s.CostUSD, a.CostUSD)
 				scores[name] = s
 			}
 		}

@@ -40,20 +40,25 @@ The reference solutions and the grading rules can share mistakes. Review the tas
 
 ## Live comparison
 
-Live runs charge the OpenRouter account. Use a dedicated key with a provider-side spending limit.
-Set `OPENROUTER_API_KEY` in the host environment. Select one fixed model that supports tools, medium effort and the Responses format.
+All three harnesses use one model, one plan and medium reasoning effort. Only the Mac authenticates.
+The runner uses [ChatGPT plan access](https://developers.openai.com/siwc/token-sharing-open-source) through Mouse. It never falls back to a paid API key.
 
-Run a three-attempt pilot first. Use the same model ID for the full run. The example model is illustrative.
+1. In Mouse, use `/provider` to sign in with ChatGPT. Enable plan usage for Mouse if prompted.
+2. Pick a fixed model ID from `/model` that supports medium effort.
+3. Run the pilot first. Replace the example ID with your selection.
 
 ```sh
-./dist/mousebench --live --model openai/gpt-5.2
-./dist/mousebench --live --full --model openai/gpt-5.2
+./dist/mousebench --live --model gpt-6.3-astra
+./dist/mousebench --live --full --model gpt-6.3-astra
 ```
 
-A pilot runs only the ledger task. Check the logs for protocol errors before paying for a full run.
-All three clients use one Responses endpoint. The guest adapts the Messages client’s local tool calls and results.
-That client’s [gateway documentation](https://code.claude.com/docs/en/llm-gateway) does not support other model families. Treat its results as experimental.
-Avoid drawing conclusions if any harness cannot use the model correctly.
+The pilot runs only the ledger task. Both commands consume plan usage. The full run allows up to 1,440 model requests.
+Check your account limits and any automatic extra usage settings first.
+
+Mouse and Codex use the Responses format. The third client uses a Messages adapter inside its VM.
+It sends its own instructions and local tools, then gets the same model's replies in its native format.
+This is an experimental harness comparison. [The gateway documentation](https://code.claude.com/docs/en/llm-gateway) does not support routing that client to other model families.
+Record the adapter when sharing results. This does not measure the client's usual model or subscription.
 
 ## What stays private
 
@@ -67,7 +72,7 @@ Mac controller -> fresh work VM -> solution.py -> fresh grading VM
 
 - The work VM gets one read-only executable, a starter file and the prompt. It has no project mount, Git history or real API key.
 - Both VMs run as a non-root user with a read-only system, four CPUs, 4 GiB of RAM and only loopback networking.
-- The controller forwards text requests to fixed model endpoints. It removes server tools and sends the credential from the Mac.
+- The controller forwards text requests to one fixed model endpoint. It removes server tools and sends the credential from the Mac.
 - Only the source goes to grading. The grader starts one Python process per input. The expected answers and random seed stay on the Mac.
 - The reference code lives in this repository. Keep the suite private if testing for memorization. Each round generates fresh inputs.
 
@@ -78,12 +83,12 @@ Each candidate gets up to 64 KiB of source. A crash, wrong answer, missing submi
 The grader allows one CPU second, five elapsed seconds and 128 MiB of address space per case.
 
 Each attempt allows five minutes of active time, 16 model requests and 4,096 output tokens per request.
-The controller rejects responses that push reported usage above 200,000 total tokens. The provider can still bill that last request.
-A model request times out after 90 seconds. Missing usage, service errors or VM setup errors stop the comparison without a final score.
+The controller checks output limits and the 200,000 total token limit after generation. A rejected reply still uses plan allowance.
+A model request times out after 90 seconds. Missing usage, a changed model, service errors or VM setup errors stop the comparison without a final score.
 There is no automatic retry or resume. Keep incomplete logs separate.
 
 The runner writes one private JSON record per attempt under `dist/`. Use `--out` for a new path. Existing files are never overwritten.
-Records include the prompt, seed, binary and source hashes, submitted source when available, bounded diagnostics and usage. Treat logs as sensitive.
+Records include the requested and served model, prompt, seed, binary and source hashes, submitted source when available, bounded diagnostics and usage. Treat logs as sensitive.
 
 The final JSON contains totals per harness. Compare passes first. Use elapsed time and token usage to understand the cost of those passes.
 
@@ -93,7 +98,7 @@ The final JSON contains totals per harness. Compare passes first. Use elapsed ti
 | DurationMS | Elapsed milliseconds after guest setup |
 | ActiveMS | Elapsed milliseconds excluding the model relay |
 | Tokens | Reported input plus output, including cached input |
-| CostUSD | Reported charges, or null if any price is missing |
+
 
 Do not include the pilot or scripted tests in the scores. Review failures before publishing a comparison.
 If you started Apple Container for this run, stop it with `container system stop` when no other work uses it.

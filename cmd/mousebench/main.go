@@ -14,8 +14,8 @@ import (
 )
 
 func main() {
-	model := flag.String("model", "", "fixed provider/model for all three harnesses")
-	live := flag.Bool("live", false, "authorize metered attempts via OpenRouter")
+	model := flag.String("model", "", "fixed plan model ID for every harness")
+	live := flag.Bool("live", false, "use the saved Mouse plan login for all attempts")
 	full := flag.Bool("full", false, "run all 90 attempts instead of the 3-attempt pilot")
 	out := flag.String("out", "dist/results-"+time.Now().UTC().Format("20060102T150405Z")+".jsonl", "new private attempt log")
 	flag.Parse()
@@ -37,7 +37,7 @@ func run(model, out string, pilot bool) error {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "Attempt log", out)
-	scores, err := bench.Run(ctx, model, os.Getenv("OPENROUTER_API_KEY"), "dist/bench", pilot, f, os.Stderr)
+	scores, err := bench.Run(ctx, model, "dist/bench", pilot, f, os.Stderr)
 	if e := f.Close(); e != nil {
 		return e
 	}
