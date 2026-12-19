@@ -25,6 +25,19 @@ type usage struct {
 	Requests, Input, Output int
 	Reported                int
 	DurationMS, RelayMS     int64
+	CostUSD                 *float64
+}
+
+// A partial price must not be reported as the total.
+func totalCost(count int, previous, price *float64) *float64 {
+	if count == 1 {
+		return price
+	}
+	if previous == nil || price == nil {
+		return nil
+	}
+	total := *previous + *price
+	return &total
 }
 
 type relay struct {
@@ -48,13 +61,16 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	}
 	switch r.path {
 	case "/v1/responses":
+		dst["reasoning"] = map[string]string{"effort": "medium"}
 		dst["max_output_tokens"] = 4096
 		dst["store"] = false
 		dst["include"] = []string{"reasoning.encrypted_content"}
 	case "/v1/messages":
+		dst["output_config"] = map[string]string{"effort": "medium"}
 		dst["max_tokens"] = 4096
 		dst["stream"] = src["stream"] == true
 	case "/v1/chat/completions":
+		dst["reasoning"] = map[string]string{"effort": "medium"}
 		dst["max_tokens"] = 4096
 		dst["stream_options"] = map[string]bool{"include_usage": true}
 	default:
@@ -148,14 +164,16 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, errors.New("unexpected credential in response")
 	}
 	type counts struct {
-		Input      int `json:"input_tokens"`
-		Output     int `json:"output_tokens"`
-		Read       int `json:"cache_read_input_tokens"`
-		Created    int `json:"cache_creation_input_tokens"`
-		Prompt     int `json:"prompt_tokens"`
-		Completion int `json:"completion_tokens"`
+		Input      int      `json:"input_tokens"`
+		Output     int      `json:"output_tokens"`
+		Read       int      `json:"cache_read_input_tokens"`
+		Created    int      `json:"cache_creation_input_tokens"`
+		Prompt     int      `json:"prompt_tokens"`
+		Completion int      `json:"completion_tokens"`
+		Cost       *float64 `json:"cost"`
 	}
 	var in, out int
+	var price *float64
 	for line := range strings.SplitSeq(string(data), "\n") {
 		var event struct {
 			Error             any
@@ -170,6 +188,9 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 			return nil, errors.New("model service failed")
 		}
 		for _, u := range []counts{event.Usage, event.Response.Usage, event.Message.Usage} {
+			if u.Cost != nil {
+				price = u.Cost
+			}
 			in = max(in, u.Input+u.Read+u.Created, u.Prompt)
 			out = max(out, u.Output, u.Completion)
 		}
@@ -178,6 +199,7 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, errors.New("missing provider token usage")
 	}
 	r.Reported++
+	r.CostUSD = totalCost(r.Requests, r.CostUSD, price)
 	r.Input += in
 	r.Output += out
 	if r.Input+r.Output > tokenCap {

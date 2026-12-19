@@ -37,7 +37,7 @@ func TestPilotVM(t *testing.T) {
 		}
 		return n
 	}}
-	scores, err := run(t.Context(), relay{key: "test-only-key", model: "openai/gpt-5.2", client: client}, []task{sum}, "../../dist/bench", &log, os.Stderr)
+	scores, err := run(t.Context(), relay{key: "test-only-key", model: "openai/gpt-5.2", client: client}, []task{sum}, 3, "../../dist/bench", &log, os.Stderr)
 	if err != nil {
 		t.Fatalf("%v %.600s", err, log.String())
 	}
@@ -64,7 +64,7 @@ func TestPilotVM(t *testing.T) {
 
 func TestNoImplicitLiveRun(t *testing.T) {
 	for _, pair := range [][2]string{{"test/model:online", "key"}, {"test/model", ""}, {"", "key"}} {
-		scores, err := Run(t.Context(), pair[0], pair[1], "unused", io.Discard, io.Discard)
+		scores, err := Run(t.Context(), pair[0], pair[1], "unused", false, io.Discard, io.Discard)
 		if scores != nil || err == nil || !strings.Contains(err.Error(), "OPENROUTER_API_KEY") {
 			t.Fatal(pair, err)
 		}
