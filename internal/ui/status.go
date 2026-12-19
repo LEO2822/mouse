@@ -39,7 +39,7 @@ func (t *active) status(w int, now time.Time) string {
 		state = "Compacting"
 	case t.approval != nil:
 		state = "Asking"
-	case t.command != "":
+	case t.command != "" || t.waiting:
 		state = "Running"
 	case t.generating:
 		state = "Generating"
@@ -49,6 +49,9 @@ func (t *active) status(w int, now time.Time) string {
 		dot = "  "
 	}
 	label := state + " (" + duration(elapsed) + ")"
+	if t.background > 0 {
+		label += fmt.Sprintf(" · %d background", t.background)
+	}
 	room := inner(w) - len(label)
 	counts := t.counts()
 	if lipgloss.Width(counts) > room {

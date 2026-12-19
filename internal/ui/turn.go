@@ -21,6 +21,10 @@ type active struct {
 	reveal
 	cancel                      context.CancelFunc
 	events                      chan tea.Msg
+	inbox                       chan agent.FollowUp
+	steering                    *submission
+	background                  int
+	waiting                     bool
 	start                       time.Time
 	retryAt                     time.Time
 	text                        transcript
@@ -48,6 +52,7 @@ func (s submission) start(a account, w int) (*active, tea.Cmd) {
 	prompt := s.text + s.files
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
+	t.inbox = make(chan agent.FollowUp, 1)
 	t.done = ctx.Done()
 	t.contextTokens = a.history.ContextTokens()
 	t.pendingBytes = len(prompt)
@@ -73,7 +78,7 @@ func (s submission) start(a account, w int) (*active, tea.Cmd) {
 				t.events <- finished{turn, err}
 				return
 			}
-			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, nil, send)
+			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, t.inbox, send)
 			t.events <- finished{s.forHistory(turn), err}
 		}()
 		return t.wait()
@@ -93,6 +98,9 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	if t.compacting {
 		t.outputBytes += len(e.Delta)
 		return t.wait
+	}
+	if e.Steered != "" || e.Background || e.Settled != "" || e.Waiting {
+		return t.redirect(e, w)
 	}
 	if e.Approval != nil {
 		t.approval = e.Approval
@@ -159,6 +167,7 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		}
 	}
 	if e.Result != "" {
+		t.approval = nil
 		t.calls = append(t.calls, result(e))
 		t.command = ""
 	}
