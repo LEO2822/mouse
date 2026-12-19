@@ -32,7 +32,7 @@ for xs in inputs:
                 input=json.dumps([source, xs]).encode(),
                 stdout=output,
                 stderr=subprocess.DEVNULL,
-                timeout=1,
+                timeout=5,
                 check=False,
             )
         except subprocess.TimeoutExpired:

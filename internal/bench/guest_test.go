@@ -13,10 +13,10 @@ import (
 
 var fake = map[string][]string{
 	"mouse": {
-		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"id","function":{"name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}"}}]},"finish_reason":"tool_calls"}]}
+		`data: {"usage":{"prompt_tokens":100,"completion_tokens":5},"choices":[{"delta":{"tool_calls":[{"index":0,"id":"id","function":{"name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}"}}]},"finish_reason":"tool_calls"}]}
 
 `,
-		`data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}
+		`data: {"usage":{"prompt_tokens":100,"completion_tokens":5},"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}
 
 `},
 	"codex": {
@@ -27,14 +27,14 @@ event: response.output_item.done
 data: {"type":"response.output_item.done","item":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}","call_id":"call_a","id":"fc_a"}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_1","status":"completed"}}
+data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `,
 		`event: response.output_item.done
 data: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_2","status":"completed"}}
+data: {"type":"response.completed","response":{"id":"resp_2","status":"completed","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `},
 	"claude": {
@@ -93,7 +93,7 @@ func TestGuestVM(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 			})}
 			f, err := r.solve(ctx, bin, name, "Implement solve(xs) returning the sum in solution.py")
-			if err != nil || f.Exit != 0 || !strings.Contains(string(f.Source), "return sum(xs)") || r.Requests < 2 {
+			if err != nil || f.Exit != 0 || !strings.Contains(string(f.Source), "return sum(xs)") || r.Requests != 2 {
 				t.Fatalf("%v status=%d calls=%d source=%q log=%q", err, f.Exit, r.Requests, f.Source, f.Log)
 			}
 		})
