@@ -82,6 +82,17 @@ func (a account) provider() agent.Provider {
 	}
 }
 
+func SavedProvider(root, dir string) (agent.Provider, error) {
+	a, err := openAccount(root, dir)
+	if err != nil {
+		return agent.Provider{}, err
+	}
+	if a.Model == "" || (a.Provider != auth.Router && a.Provider != auth.Chat) {
+		return agent.Provider{}, errors.New("select a provider and model in Mouse before using --run")
+	}
+	return a.provider(), nil
+}
+
 type catalog struct {
 	name string
 	list []agent.Model
