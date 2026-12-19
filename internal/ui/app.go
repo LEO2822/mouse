@@ -26,6 +26,7 @@ type App struct {
 	busy             context.CancelFunc
 	turn             *active
 	queue            []submission
+	files            *fileMenu
 	interruptUntil   time.Time
 }
 
@@ -47,9 +48,13 @@ func (m *App) Init() tea.Cmd {
 }
 func (m *App) View() tea.View {
 	above := "\n"
+	picker := ""
+	if m.files != nil && len(m.files.rows) > 0 && (m.turn == nil || m.turn.approval == nil) {
+		picker = m.files.render(m.width, m.height-m.prompt.Height()+1)
+	}
 	if m.turn != nil {
 		queue := m.queueLine()
-		height := m.height
+		height := m.height - strings.Count(picker, "\n")
 		if queue != "" {
 			height--
 		}
@@ -57,6 +62,14 @@ func (m *App) View() tea.View {
 	}
 	if m.notice != "" {
 		above += "  " + warn.Render(clip(m.notice, inner(m.width))) + "\n"
+	}
+	if picker != "" {
+		return m.render(above, picker)
+	}
+	if m.popup.title == "" && !m.masked && (m.turn == nil || m.turn.approval == nil) {
+		if paths := mentions(m.prompt.Value()); len(paths) > 0 {
+			above += "  " + dim.Render(clip("Attach · "+strings.Join(paths, ", "), inner(m.width))) + "\n"
+		}
 	}
 	mode := m.Mode
 	if mode == agent.Full {
@@ -104,6 +117,12 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.turn.rows = replyLines(m.turn.lines, m.width)
 			m.turn.prepareTail(m.width)
 		}
+	case fileList:
+		if m.files == v.target {
+			m.files.paths = v.paths
+			m.files.filter(m.files.query)
+		}
+		return m, nil
 	case copied:
 		if v.err != nil {
 			m.notice = "Clipboard unavailable"
@@ -159,10 +178,14 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m *App) typeInput(msg tea.Msg) tea.Cmd {
+	row, col := m.prompt.Line(), m.prompt.Column()
 	prev := m.prompt.Value()
 	cmd := m.edit(msg)
 	query := m.prompt.Value()
 	if prev == query {
+		if row != m.prompt.Line() || col != m.prompt.Column() || m.prompt.HasSelection() {
+			m.files = nil
+		}
 		return cmd
 	}
 	m.notice = ""
@@ -174,7 +197,7 @@ func (m *App) typeInput(msg tea.Msg) tea.Cmd {
 			m.popup = menu{}
 		}
 	}
-	return cmd
+	return tea.Batch(cmd, m.suggestFiles())
 }
 
 func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
@@ -189,6 +212,9 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 		if key == "esc" || key == "ctrl+c" {
 			m.busy()
 		}
+		return nil
+	}
+	if m.fileKey(key) {
 		return nil
 	}
 	if m.turn != nil {
