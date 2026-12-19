@@ -20,6 +20,7 @@ Setup downloads the Linux binaries and the Python image on first use. It checks 
 It builds Mouse with its model endpoint fixed to the guest's loopback address. The normal Mouse build stays unchanged.
 
 The tests drive real executables with scripted replies. They check all ten reference solutions, wrong answers, resource limits, isolation and turn order.
+Run the adapter unit tests independently with `uv run internal/bench/guest_test.py`.
 They make no paid calls. Repeat the checks without reinstalling anything with the following command.
 
 ```sh

@@ -107,7 +107,10 @@ class Messages:
                 )
             elif item["type"] == "message":
                 for part in item["content"]:
-                    blocks.append({"type": "text", "text": part["text"]})
+                    text = (
+                        part["refusal"] if part["type"] == "refusal" else part["text"]
+                    )
+                    blocks.append({"type": "text", "text": text})
             elif item["type"] != "reasoning":
                 raise ValueError("unsupported output")
         if calls:
