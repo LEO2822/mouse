@@ -49,7 +49,8 @@ func Inspect(in io.Reader) (Audit, error) {
 		if pos == 0 {
 			seed = a.Seed
 		}
-		if a.Round != round+1 || a.Task != suite[i].name || a.Prompt != suite[i].prompt() || a.Agent != agents[who] || a.Seed != seed || a.Image != image || model == "" || a.Model != model || a.ServedModel != model {
+		if a.Round != round+1 || a.Task != suite[i].name || a.Prompt != suite[i].prompt() || a.Agent != agents[who] ||
+			a.Seed != seed || a.Image != image || model == "" || a.Model != model {
 			return Audit{}, fmt.Errorf("unmatched conditions in record %d", n+1)
 		}
 		hash, err := hex.DecodeString(a.BinarySHA256)
@@ -64,7 +65,10 @@ func Inspect(in io.Reader) (Audit, error) {
 			}
 		}
 		binaries[a.Agent] = a.BinarySHA256
-		if a.Requests < 1 || a.Requests > requestCap || a.Reported != a.Requests || a.Input <= 0 || a.Output <= 0 || a.RelayMS < 0 || a.DurationMS < a.RelayMS {
+		beforeRequest := a.Status == "fail" && (a.Detail == errTimeout.Error() || a.Detail == errBudget.Error()) &&
+			a.Requests == 0 && a.Input == 0 && a.Output == 0 && a.ServedModel == "" && a.Source == ""
+		if a.Reported != a.Requests || a.RelayMS < 0 || a.DurationMS < a.RelayMS ||
+			(!beforeRequest && (a.Requests < 1 || a.Requests > requestCap || a.Input <= 0 || a.Output <= 0 || a.ServedModel != model)) {
 			return Audit{}, fmt.Errorf("incomplete accounting in record %d", n+1)
 		}
 		if a.Status != "pass" && a.Status != "fail" {
