@@ -90,6 +90,11 @@ There is no automatic retry or resume. Keep incomplete logs separate.
 The runner writes one private JSON record per attempt under `dist/`. Use `--out` for a new path. Existing files are never overwritten.
 Records include the requested and served model, prompt, seed, binary and source hashes, submitted source when available, bounded diagnostics and usage. Treat logs as sensitive.
 
+Check a completed log locally with `./dist/mousebench --audit dist/results-EXAMPLE.jsonl`.
+The audit checks the schedule, inputs, executables, model, submitted source hashes and usage. It makes no model calls.
+Its output uses a fresh set of numeric labels for the harnesses. A three-record log is always treated as a pilot.
+This checks consistency within a trusted log. It cannot authenticate a log someone rewrote or prove the grader was correct.
+
 The final JSON contains totals per harness. Compare passes first. Use elapsed time and token usage to understand the cost of those passes.
 
 | Field | Meaning |
