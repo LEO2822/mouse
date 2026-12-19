@@ -35,7 +35,7 @@ func TestReferencesVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range suite {
+	for i, task := range suite {
 		t.Run(task.name, func(t *testing.T) {
 			cases := task.cases(95178)
 			ok, err := grade(t.Context(), string(code)+"\nsolve = "+task.name, cases)
@@ -45,6 +45,11 @@ func TestReferencesVM(t *testing.T) {
 			ok, err = grade(t.Context(), "def solve(xs): return 0", cases)
 			if err != nil || ok {
 				t.Fatalf("constant pass=%t err=%v", ok, err)
+			}
+			other := suite[(i+1)%len(suite)]
+			ok, err = grade(t.Context(), string(code)+"\nsolve = "+other.name, cases)
+			if err != nil || ok {
+				t.Fatalf("wrong reference %s pass=%t err=%v", other.name, ok, err)
 			}
 		})
 	}
