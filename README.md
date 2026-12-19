@@ -169,7 +169,8 @@ Each call keeps its own shell, exit status and output. Results return in request
 Bash runs noninteractively with a two-minute timeout and `pipefail` enabled.
 A failed pipeline stage can fail the command even if the final stage succeeds.
 Mouse returns up to 32 KiB of combined output per command. For longer output it keeps the first 8 KiB and last 4 KiB, with a notice in between.
-A turn allows up to 16 model steps and 32 executed commands.
+A turn defaults to 16 model requests and 32 executed commands. When either limit blocks more work, Mouse stops the turn.
+Set positive limits for this launch with `./mouse --max-steps 64 --max-commands 128`.
 
 ## Local data
 
