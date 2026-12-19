@@ -53,7 +53,9 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		if err != nil {
 			cancel(err)
 		}
+		shutdown := time.AfterFunc(15*time.Second, func() { cancel(errors.New("guest shutdown timeout")) })
 		wait := cmd.Wait()
+		shutdown.Stop()
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
 		}
@@ -77,8 +79,13 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	}
 	boot.Stop()
 	start := time.Now()
+	var relayTime time.Duration
 	timer := time.AfterFunc(5*time.Minute, func() { cancel(errTimeout) })
-	defer func() { timer.Stop(); r.DurationMS = time.Since(start).Milliseconds() }()
+	defer func() {
+		timer.Stop()
+		r.DurationMS = time.Since(start).Milliseconds()
+		r.RelayMS = relayTime.Milliseconds()
+	}()
 	if err = writer.Encode(true); err != nil {
 		return result, err
 	}
@@ -90,9 +97,13 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		if f.Done {
 			return f, nil
 		}
+		if !timer.Stop() {
+			return result, errTimeout
+		}
 		begin := time.Now()
 		data, e := r.exchange(ctx, f.Request)
-		r.RelayMS += time.Since(begin).Milliseconds()
+		relayTime += time.Since(begin)
+		timer.Reset(5*time.Minute + relayTime - time.Since(start))
 		if e != nil {
 			return result, e
 		}

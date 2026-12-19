@@ -77,7 +77,7 @@ elif agent == "codex":
         "-c",
         'web_search="disabled"',
         "-m",
-        model,
+        model.partition("/")[2],
         "-",
     ]
 elif agent == "claude":
@@ -99,6 +99,9 @@ elif agent == "claude":
 else:
     sys.exit("unknown harness")
 
+with Path("/opt/bench", agent).open("rb") as binary:
+    while binary.read(1024 * 1024):
+        pass
 print(json.dumps({"Ready": True}), flush=True)
 if json.loads(sys.stdin.readline()) is not True:
     sys.exit("missing start signal")
