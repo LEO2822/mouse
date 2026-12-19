@@ -1,0 +1,44 @@
+package ui
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestProjectFiles(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for name, data := range map[string]string{"read me.txt": "hello", ".env": "secret", "private.pem": "key", "big": strings.Repeat("x", fileLimit+1), "binary": "a\x00b", "ignored": "private", ".gitignore": "ignored\n"} {
+		if err := root.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "read me.txt"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env", "../read me.txt", "/etc/passwd", "big", "binary", "link", "private.pem", "./link", "."} {
+		if _, err := readText(root, name); err == nil {
+			t.Errorf("allowed %q", name)
+		}
+	}
+	if got, err := readText(root, "read me.txt"); got != "hello" || err != nil {
+		t.Fatal(got, err)
+	}
+	if !slices.Contains(projectFiles(dir), "read me.txt") {
+		t.Fatal("no local files")
+	}
+	if err := exec.Command("git", "init", "-q", dir).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectFiles(dir); !slices.Equal(got, []string{"big", "binary", "read me.txt"}) {
+		t.Fatal(got)
+	}
+}
