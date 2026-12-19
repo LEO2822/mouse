@@ -36,6 +36,7 @@ type active struct {
 	generating                  bool
 	compacting                  bool
 	stopping                    bool
+	saved                       bool
 }
 
 func (t *active) tick() tea.Cmd {
@@ -199,8 +200,11 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 		lines = append(lines, replyLines([]string{warn.Render(clean(f.err.Error()))}, w)...)
 	} else if err := h.Append(f.turn); err != nil {
 		lines = append(lines, replyLines([]string{warn.Render("History not saved: " + clean(err.Error()))}, w)...)
-	} else if f.turn.Compacted {
-		summary = "Context compacted · " + summary
+	} else {
+		t.saved = true
+		if f.turn.Compacted {
+			summary = "Context compacted · " + summary
+		}
 	}
 	if len(lines) > 0 && lines[len(lines)-1] != "" {
 		lines = append(lines, "")

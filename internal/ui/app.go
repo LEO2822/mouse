@@ -25,6 +25,7 @@ type App struct {
 	notice           string
 	busy             context.CancelFunc
 	turn             *active
+	queue            []string
 	interruptUntil   time.Time
 }
 
@@ -47,7 +48,12 @@ func (m *App) Init() tea.Cmd {
 func (m *App) View() tea.View {
 	above := "\n"
 	if m.turn != nil {
-		above = m.turn.display(m.width, m.height) + "\n"
+		queue := m.queueLine()
+		height := m.height
+		if queue != "" {
+			height--
+		}
+		above = m.turn.display(m.width, height) + "\n" + queue
 	}
 	if m.notice != "" {
 		above += "  " + warn.Render(clip(m.notice, inner(m.width))) + "\n"
@@ -141,10 +147,7 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agent.Event:
 		return m, m.turn.receive(v, m.width, m.height)
 	case finished:
-		cmd := m.turn.finish(v, &m.history, m.width)
-		m.turn = nil
-		m.notice = ""
-		return m, cmd
+		return m, m.finishTurn(v)
 	default:
 		if _, pasted := msg.(tea.PasteMsg); pasted {
 			m.interruptUntil = time.Time{}
@@ -208,8 +211,12 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		}
+		if key == "ctrl+g" && len(m.queue) > 0 {
+			m.editQueued()
+			return nil
+		}
 		if key == "enter" {
-			m.notice = "Draft saved here. Press enter when the reply finishes."
+			m.enqueue()
 			return nil
 		}
 	}
