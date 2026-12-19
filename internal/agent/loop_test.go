@@ -31,7 +31,7 @@ func TestAgentRoundTrip(t *testing.T) {
 		var streamed string
 		var events []string
 		p := Provider{Name: auth.Router}
-		turn, err := p.Run(context.Background(), t.TempDir(), Restricted, "test", nil, func(e Event) {
+		turn, err := p.Run(context.Background(), t.TempDir(), Restricted, "test", nil, nil, func(e Event) {
 			if e.Approval != nil {
 				events = append(events, "ask")
 				e.Approval <- allow

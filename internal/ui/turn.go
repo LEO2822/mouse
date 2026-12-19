@@ -73,7 +73,7 @@ func (s submission) start(a account, w int) (*active, tea.Cmd) {
 				t.events <- finished{turn, err}
 				return
 			}
-			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, send)
+			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, nil, send)
 			t.events <- finished{s.forHistory(turn), err}
 		}()
 		return t.wait()
