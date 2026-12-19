@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 )
 
 const (
@@ -25,25 +24,14 @@ type usage struct {
 	Requests, Input, Output int
 	Reported                int
 	DurationMS, RelayMS     int64
-	CostUSD                 *float64
-}
-
-// A partial price must not be reported as the total.
-func totalCost(count int, previous, price *float64) *float64 {
-	if count == 1 {
-		return price
-	}
-	if previous == nil || price == nil {
-		return nil
-	}
-	total := *previous + *price
-	return &total
+	ServedModel             string
 }
 
 type relay struct {
 	usage
-	model, key string
-	client     *http.Client
+	model  string
+	token  func(context.Context) (string, error)
+	client *http.Client
 }
 
 // Rebuild requests. The guest never chooses a URL, headers, provider routing,
@@ -53,18 +41,19 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	if len(raw) > requestBytes || json.Unmarshal(raw, &src) != nil || src == nil {
 		return nil, errBudget
 	}
+	input, ok := src["input"].([]any)
+	if !ok || len(input) == 0 || !textOnly(input) {
+		return nil, errContent
+	}
 	dst := map[string]any{"model": r.model, "stream": true}
-	for _, k := range []string{"input", "instructions", "tools"} {
-		if v, ok := src[k]; ok {
-			dst[k] = v
-		}
+	if instructions, ok := src["instructions"].(string); ok {
+		dst["instructions"] = instructions
 	}
 	dst["reasoning"] = map[string]string{"effort": "medium"}
-	dst["max_output_tokens"] = 4096
 	dst["store"] = false
 	dst["include"] = []string{"reasoning.encrypted_content"}
-	if tools, ok := dst["tools"].([]any); ok {
-		var safe []any
+	if tools, ok := src["tools"].([]any); ok {
+		var safe, flat []any
 		for _, item := range tools {
 			tool, ok := item.(map[string]any)
 			if !ok {
@@ -72,7 +61,7 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 			}
 			switch tool["type"] {
 			case "function", "custom":
-				safe = append(safe, tool)
+				flat = append(flat, tool)
 			case "namespace":
 				children, _ := tool["tools"].([]any)
 				var local []any
@@ -88,13 +77,14 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 				}
 			}
 		}
-		dst["tools"] = safe
-	} else {
-		delete(dst, "tools")
+		if len(flat) > 0 {
+			safe = append(safe, map[string]any{"type": "namespace", "name": "functions", "description": "Local tools", "tools": flat})
+		}
+		if len(safe) > 0 {
+			dst["tools"] = safe
+		}
 	}
-	if !textOnly(dst["input"]) {
-		return nil, errContent
-	}
+	dst["input"] = input
 	return json.Marshal(dst)
 }
 
@@ -108,7 +98,7 @@ func textOnly(v any) bool {
 		}
 	case map[string]any:
 		switch x["type"] {
-		case nil, "text", "input_text", "output_text", "summary_text", "message", "reasoning", "thinking", "redacted_thinking", "tool_use", "tool_result", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
+		case nil, "input_text", "output_text", "summary_text", "message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
 		default:
 			return false
 		}
@@ -129,12 +119,17 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://openrouter.ai/api/v1/responses", bytes.NewReader(body))
+	key, err := r.token(ctx)
+	if err != nil || key == "" {
+		return nil, errors.New("plan sign-in unavailable, reconnect with /provider in Mouse")
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+r.key)
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
 	r.Requests++
 	res, err := r.client.Do(req)
 	if err != nil {
@@ -151,50 +146,64 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 	if len(data) > responseBytes {
 		return nil, errBudget
 	}
-	if bytes.Contains(data, []byte(r.key)) {
+	if bytes.Contains(data, []byte(key)) {
 		return nil, errors.New("unexpected credential in response")
 	}
-	type counts struct {
-		Input      int      `json:"input_tokens"`
-		Output     int      `json:"output_tokens"`
-		Read       int      `json:"cache_read_input_tokens"`
-		Created    int      `json:"cache_creation_input_tokens"`
-		Prompt     int      `json:"prompt_tokens"`
-		Completion int      `json:"completion_tokens"`
-		Cost       *float64 `json:"cost"`
-	}
-	var in, out int
-	var price *float64
-	for line := range strings.SplitSeq(string(data), "\n") {
-		var event struct {
-			Error             any
-			Type              string
-			Usage             counts
-			Message, Response struct{ Usage counts }
-		}
-		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data:")), &event) != nil {
-			continue
-		}
-		if event.Error != nil || event.Type == "response.failed" {
-			return nil, errors.New("model service failed")
-		}
-		for _, u := range []counts{event.Usage, event.Response.Usage, event.Message.Usage} {
-			if u.Cost != nil {
-				price = u.Cost
-			}
-			in = max(in, u.Input+u.Read+u.Created, u.Prompt)
-			out = max(out, u.Output, u.Completion)
-		}
-	}
-	if in <= 0 || out <= 0 {
-		return nil, errors.New("missing provider token usage")
-	}
-	r.Reported++
-	r.CostUSD = totalCost(r.Requests, r.CostUSD, price)
-	r.Input += in
-	r.Output += out
-	if r.Input+r.Output > tokenCap {
-		return nil, errBudget
+	if err := r.account(data); err != nil {
+		return nil, err
 	}
 	return data, nil
+}
+
+func (r *relay) account(data []byte) error {
+	var complete bool
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		payload, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok || bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+			continue
+		}
+		var event struct {
+			Type     string
+			Error    any
+			Response struct {
+				Model, Status string
+				Reasoning     struct{ Effort string }
+				Usage         struct {
+					Input  int `json:"input_tokens"`
+					Output int `json:"output_tokens"`
+				}
+			}
+		}
+		if json.Unmarshal(payload, &event) != nil || complete || event.Error != nil {
+			return errors.New("invalid plan stream")
+		}
+		switch event.Type {
+		case "error", "response.failed", "response.incomplete":
+			return errors.New("plan request failed, check model access and usage limits")
+		case "response.completed":
+			answer := event.Response
+			if answer.Model == "" || answer.Model != r.model {
+				return errors.New("service did not confirm the requested model")
+			}
+			if (answer.Status != "" && answer.Status != "completed") || (answer.Reasoning.Effort != "" && answer.Reasoning.Effort != "medium") {
+				return errors.New("unexpected plan response")
+			}
+			in, out := answer.Usage.Input, answer.Usage.Output
+			if in <= 0 || out <= 0 {
+				return errors.New("missing provider token usage")
+			}
+			r.ServedModel = answer.Model
+			r.Reported++
+			r.Input += in
+			r.Output += out
+			if out > 4096 || r.Input+r.Output > tokenCap {
+				return errBudget
+			}
+			complete = true
+		}
+	}
+	if !complete {
+		return errors.New("missing completed plan response")
+	}
+	return nil
 }

@@ -77,7 +77,14 @@ class Messages:
             {
                 "instructions": text_blocks(src.get("system", [])),
                 "input": items,
-                "tools": [{"type": "namespace", "name": "local", "tools": tools}],
+                "tools": [
+                    {
+                        "type": "namespace",
+                        "name": "local",
+                        "description": "Local tools",
+                        "tools": tools,
+                    }
+                ],
             }
         ).encode()
 
@@ -229,7 +236,7 @@ elif agent == "codex":
         "-c",
         'web_search="disabled"',
         "-m",
-        model.partition("/")[2],
+        model,
         "-",
     ]
 elif agent == "claude":
@@ -241,7 +248,12 @@ elif agent == "claude":
     )
     args = [
         "-p",
-        "--bare",
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--disallowedTools",
+        "WebSearch,WebFetch",
+        "--effort",
+        "medium",
         "--no-session-persistence",
         "--permission-mode",
         "bypassPermissions",
