@@ -71,7 +71,9 @@ func TestRevealBoundaries(t *testing.T) {
 		{transcript{}, "⏱️ ", "日本語 text"},
 		{transcript{}, "```go\nfunc main() {}\n```\n", "Done."},
 		{transcript{partial: "``"}, "`go\nx := 1\n```\n", "Next"},
-		{transcript{code: true}, "a b\nc d\n```\n", "After"},
+		{transcript{fence: "```"}, "a b\nc d\n```\n", "After"},
+		{transcript{}, "~~~go\nx := 1\n~~~\n", "After"},
+		{transcript{}, "````md\n```go\nx := 1\n```\n````\n", "After"},
 		{transcript{partial: "| A"}, " | B |\n| - | - |\n| one | two |\n", "After"},
 	} {
 		s := tc.first + tc.rest

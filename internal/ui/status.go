@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -38,7 +39,7 @@ func (t *active) status(w int, now time.Time) string {
 		state = "Compacting"
 	case t.approval != nil:
 		state = "Asking"
-	case t.command != "":
+	case t.command != "" || t.waiting:
 		state = "Running"
 	case t.generating:
 		state = "Generating"
@@ -48,6 +49,9 @@ func (t *active) status(w int, now time.Time) string {
 		dot = "  "
 	}
 	label := state + " (" + duration(elapsed) + ")"
+	if t.background > 0 {
+		label += fmt.Sprintf(" · %d background", t.background)
+	}
 	room := inner(w) - len(label)
 	counts := t.counts()
 	if lipgloss.Width(counts) > room {
@@ -58,4 +62,27 @@ func (t *active) status(w int, now time.Time) string {
 		counts += " · " + clip(t.command, room-3)
 	}
 	return dot + clip(label, inner(w)) + dim.Render(counts)
+}
+
+func (m *App) withContext(status string) string {
+	used := m.history.ContextTokens()
+	if t := m.turn; t != nil && !t.compacting {
+		used = t.contextTokens + (t.pendingBytes+3)/4
+	}
+	label := fmt.Sprintf("~%d tokens", used)
+	style := dim
+	if m.Window > 0 {
+		pct := 100 * used / m.Window
+		label = fmt.Sprintf("~%d%% context", pct)
+		if used > 0 && pct == 0 {
+			label = "<1% context"
+		}
+		if pct >= 80 {
+			style = warn
+		}
+	}
+	if gap := m.width - 1 - lipgloss.Width(status) - len(label); gap >= 2 {
+		return status + strings.Repeat(" ", gap) + style.Render(label)
+	}
+	return status
 }

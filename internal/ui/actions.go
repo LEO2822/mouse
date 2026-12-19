@@ -1,19 +1,76 @@
 package ui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
+	"os"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/atotto/clipboard"
 	"mouse/internal/agent"
 	"mouse/internal/auth"
-	"os"
-	"strings"
 )
 
 func (m *App) load(name, key string, login bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.busy = cancel
 	m.selectedProvider = name
+	m.catalog = nil
 	return m.connect(ctx, name, key, login)
+}
+
+func (m *App) openEffort() {
+	levels := m.catalog[m.Model].Efforts
+	if len(levels) == 0 && m.Effort == "" {
+		m.popup = menu{}
+		m.notice = "This model offers no reasoning levels"
+		return
+	}
+	m.popup = effortMenu(levels, m.Effort)
+}
+
+func (m *App) savedEffort(model string) string {
+	level := m.Efforts[m.selectedProvider+"/"+model]
+	if slices.Contains(m.catalog[model].Efforts, level) {
+		return level
+	}
+	return ""
+}
+
+func (m *App) pickModelEffort() {
+	query := m.prompt.Value()
+	rows := m.popup.filter(query)
+	if m.popup.pos >= len(rows) {
+		return
+	}
+	row := rows[m.popup.pos]
+	levels := m.catalog[row.id].Efforts
+	if len(levels) == 0 {
+		return
+	}
+	current := m.savedEffort(row.id)
+	parent := &modelChoice{m.popup, query, row}
+	m.popup = effortMenu(levels, current)
+	m.popup.parent = parent
+	m.prompt.Reset()
+}
+
+func (m *App) keepModel() {
+	model := m.catalog[m.Model]
+	m.Window = model.Context
+	m.catalog = map[string]agent.Model{m.Model: model}
+}
+func (m *App) selectModel(row option, level string) tea.Cmd {
+	if m.Provider != m.selectedProvider {
+		m.Provider = m.selectedProvider
+		m.prompts = promptHistory{}
+		m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
+	}
+	m.Model = row.id
+	m.rememberEffort(level)
+	m.keepModel()
+	return m.persist("Using " + m.Provider + "  ·  " + row.label)
 }
 
 func (m *App) choose(title string, row option) tea.Cmd {
@@ -32,14 +89,11 @@ func (m *App) choose(title string, row option) tea.Cmd {
 		default:
 			return m.load(row.id, "", false)
 		}
+	case efforts:
+		m.rememberEffort(row.id)
+		return m.persist("")
 	case models:
-		if m.Provider != m.selectedProvider {
-			m.Provider = m.selectedProvider
-			m.prompts = promptHistory{}
-			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
-		}
-		m.Model = row.id
-		return m.persist("Using " + m.Provider + "  ·  " + row.label)
+		return m.selectModel(row, m.savedEffort(row.id))
 	case commands:
 		switch row.id {
 		case "/quit":
@@ -52,6 +106,16 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			} else {
 				return m.load(m.Provider, "", false)
 			}
+		case "/effort":
+			if m.Provider == "" {
+				m.popup = providerMenu(true)
+				return nil
+			}
+			if m.catalog == nil || m.selectedProvider != m.Provider {
+				m.popup = menu{title: efforts}
+				return m.load(m.Provider, "", false)
+			}
+			m.openEffort()
 		case "/mode":
 			m.popup = modeMenu(m.Mode)
 		case "/compact":
@@ -60,8 +124,15 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				return nil
 			}
 			var cmd tea.Cmd
-			m.turn, cmd = startTurn(m.account, row.id, m.width)
+			m.turn, cmd = submission{text: row.id}.start(m.account, m.width)
 			return cmd
+		case "/stash":
+			m.showStash()
+		case "/copy":
+			return m.copyReply(clipboard.WriteAll)
+		case "/clear":
+			// The inline renderer only erases its own rows. Clear the viewport first.
+			return tea.Sequence(tea.Raw("\x1b[H\x1b[2J"), tea.ClearScreen)
 		case "/new":
 			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
@@ -88,7 +159,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			return tea.Println(strings.Join(lines, "\n"))
 		case "/help":
 			m.popup = commandMenu()
-			return tea.Println(note("enter send   alt+enter newline   ↑↓ prompt history\nesc twice to stop   ctrl+c stop or exit", m.width, dim))
+			return tea.Println(note("enter send or steer   alt+enter newline   ↑↓ prompt history\nctrl+t queue   ctrl+g edit last queued prompt\nalt+s stash or browse   tab restore   @ attach file\nesc twice to stop   ctrl+c stop or exit", m.width, dim))
 		}
 	case modes:
 		if row.id == agent.Full {
@@ -116,4 +187,15 @@ func (m *App) persist(status string) tea.Cmd {
 		return nil
 	}
 	return tea.Println(note(status, m.width, dim))
+}
+
+type copied struct{ err error }
+
+func (m *App) copyReply(write func(string) error) tea.Cmd {
+	reply := m.history.LastReply()
+	if reply == "" {
+		m.notice = "No reply to copy"
+		return nil
+	}
+	return func() tea.Msg { return copied{write(reply)} }
 }

@@ -44,34 +44,66 @@ func clip(s string, width int) string {
 const maxPartialBytes = 8 << 10
 
 type transcript struct {
-	code    bool
-	partial string
-	table   []string
+	comment  bool
+	fence    string
+	language string
+	partial  string
+	table    []string
+}
+
+// A longer fence can contain literal examples of shorter fences.
+func (t *transcript) boundary(s string) bool {
+	line := strings.TrimLeft(s, " ")
+	if len(s)-len(line) > 3 || len(line) < 3 || (line[0] != '`' && line[0] != '~') {
+		return false
+	}
+	rest := strings.TrimLeft(line, line[:1])
+	mark := line[:len(line)-len(rest)]
+	if len(mark) < 3 {
+		return false
+	}
+	if t.fence != "" {
+		if !strings.HasPrefix(mark, t.fence) || strings.TrimSpace(rest) != "" {
+			return false
+		}
+		t.fence, t.language, t.comment = "", "", false
+		return true
+	}
+	if mark[0] == '`' && strings.Contains(rest, "`") {
+		return false
+	}
+	t.fence = mark
+	if fields := strings.Fields(rest); len(fields) > 0 {
+		t.language = fields[0]
+	}
+	return true
 }
 
 func (t *transcript) line(s string, width int) []string {
 	s = clean(s)
-	if !t.code && isRow(s) && len(t.table) < 80 {
+	if t.fence == "" && isRow(s) && len(t.table) < 80 {
 		t.table = append(t.table, s)
 		return nil
 	}
 	out := t.flushTable(width)
-	if lang, fence := strings.CutPrefix(s, "```"); fence {
-		t.code = !t.code
-		if lang = strings.TrimSpace(lang); t.code && lang != "" {
-			out = append(out, dim.Render("  "+lang))
+	if t.boundary(s) {
+		if t.language != "" {
+			out = append(out, dim.Render("  "+t.language))
 		}
 		return out
 	}
 	return append(out, t.format(s, false, width))
 }
 
-func (t transcript) format(s string, partial bool, width int) string {
-	if partial && (s == "`" || s == "``" || strings.HasPrefix(s, "```")) {
-		return ""
+func (t *transcript) format(s string, partial bool, width int) string {
+	if partial {
+		mark := strings.TrimLeft(s, " ")
+		if t.boundary(s) || mark == "`" || mark == "``" || mark == "~" || mark == "~~" {
+			return ""
+		}
 	}
-	if t.code {
-		s = "  " + s
+	if t.fence != "" {
+		s = "  " + t.highlight(s)
 	} else if len(s) >= 3 && (s[0] == '-' || s[0] == '*' || s[0] == '_') && strings.Trim(s, s[:1]) == "" {
 		if partial && s[0] != '-' {
 			return ""

@@ -19,22 +19,28 @@ type finished struct {
 type pulse struct{ start time.Time }
 type active struct {
 	reveal
-	cancel                  context.CancelFunc
-	events                  chan tea.Msg
-	start                   time.Time
-	retryAt                 time.Time
-	text                    transcript
-	lines                   []string
-	rows                    []string
-	tail                    []string
-	command                 string
-	calls                   []call
-	approval                chan bool
-	usage                   agent.Usage
-	inputBytes, outputBytes int
-	generating              bool
-	compacting              bool
-	stopping                bool
+	cancel                      context.CancelFunc
+	events                      chan tea.Msg
+	inbox                       chan agent.FollowUp
+	steering                    *submission
+	background                  int
+	waiting                     bool
+	start                       time.Time
+	retryAt                     time.Time
+	text                        transcript
+	lines                       []string
+	rows                        []string
+	tail                        []string
+	command                     string
+	calls                       []call
+	approval                    chan bool
+	usage                       agent.Usage
+	inputBytes, outputBytes     int
+	contextTokens, pendingBytes int
+	generating                  bool
+	compacting                  bool
+	stopping                    bool
+	saved                       bool
 }
 
 func (t *active) tick() tea.Cmd {
@@ -42,10 +48,14 @@ func (t *active) tick() tea.Cmd {
 	return tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return pulse{start} })
 }
 
-func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
+func (s submission) start(a account, w int) (*active, tea.Cmd) {
+	prompt := s.text + s.files
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
+	t.inbox = make(chan agent.FollowUp, 1)
 	t.done = ctx.Done()
+	t.contextTokens = a.history.ContextTokens()
+	t.pendingBytes = len(prompt)
 	history := a.history.Messages()
 	compact := prompt == "/compact"
 	if compact {
@@ -68,12 +78,12 @@ func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 				t.events <- finished{turn, err}
 				return
 			}
-			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, send)
-			t.events <- finished{turn, err}
+			turn, err := a.provider().Run(ctx, a.dir, a.Mode, prompt, history, t.inbox, send)
+			t.events <- finished{s.forHistory(turn), err}
 		}()
 		return t.wait()
 	}
-	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(prompt, w)+"\n"), launch))
+	return t, tea.Batch(t.tick(), tea.Sequence(tea.Println("\n"+question(s.text, w)+"\n"), launch))
 }
 
 func (t *active) prepareTail(w int) {
@@ -89,13 +99,24 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		t.outputBytes += len(e.Delta)
 		return t.wait
 	}
+	if e.Steered != "" || e.Background || e.Settled != "" || e.Waiting {
+		return t.redirect(e, w)
+	}
 	if e.Approval != nil {
 		t.approval = e.Approval
 	}
 	if e.Command != "" {
 		t.command = e.Command
+		if e.Remaining > 1 && e.Approval == nil {
+			t.command = fmt.Sprintf("%d parallel calls", e.Remaining)
+		}
 		t.generating = false
 	}
+	if e.ContextTokens > 0 {
+		t.contextTokens = e.ContextTokens
+		t.pendingBytes = 0
+	}
+	t.pendingBytes += len(e.Delta) + len(e.Result)
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
 		t.inputBytes, t.outputBytes = 0, 0
@@ -149,8 +170,10 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		}
 	}
 	if e.Result != "" {
+		t.approval = nil
 		t.calls = append(t.calls, result(e))
 		t.command = ""
+		t.waiting = e.Remaining > 0
 	}
 	if e.Delta != "" {
 		output = t.flushCalls(output, w)
@@ -191,8 +214,11 @@ func (t *active) finish(f finished, h *agent.History, w int) tea.Cmd {
 		lines = append(lines, replyLines([]string{warn.Render(clean(f.err.Error()))}, w)...)
 	} else if err := h.Append(f.turn); err != nil {
 		lines = append(lines, replyLines([]string{warn.Render("History not saved: " + clean(err.Error()))}, w)...)
-	} else if f.turn.Compacted {
-		summary = "Context compacted · " + summary
+	} else {
+		t.saved = true
+		if f.turn.Compacted {
+			summary = "Context compacted · " + summary
+		}
 	}
 	if len(lines) > 0 && lines[len(lines)-1] != "" {
 		lines = append(lines, "")

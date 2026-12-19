@@ -47,6 +47,23 @@ func TestActivity(t *testing.T) {
 	check(65, "Generating (1m05s) (↑~32 ↓~13)")
 }
 
+func TestParallelActivity(t *testing.T) {
+	a := active{start: time.Now()}
+	a.receive(agent.Event{Command: "pwd", Remaining: 1}, 80, 24)
+	a.receive(agent.Event{Command: "ls", Remaining: 2}, 80, 24)
+	if !strings.Contains(a.display(80, 24), "2 parallel calls") {
+		t.Fatal(a.display(80, 24))
+	}
+	a.receive(agent.Event{Command: "pwd", Result: "exit 0", Ran: true, Remaining: 1}, 80, 24)
+	if !strings.Contains(a.display(80, 24), "Running") {
+		t.Fatal("still waiting for ls")
+	}
+	a.receive(agent.Event{Command: "ls", Result: "exit 0", Ran: true}, 80, 24)
+	if view := a.display(80, 24); !strings.Contains(view, "Thinking") || !strings.Contains(view, "2 calls") {
+		t.Fatal(view)
+	}
+}
+
 func TestCompacting(t *testing.T) {
 	m, err := New(t.TempDir(), "workspace")
 	if err != nil {
@@ -87,4 +104,41 @@ func TestApprovalLayout(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestContextIndicator(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(root, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.selectedProvider = "test"
+	m.catalog = map[string]agent.Model{"example": {Context: 1000}}
+	m.selectModel(option{id: "example"}, "")
+	m, err = New(root, "project")
+	if err != nil || m.Window != 1000 {
+		t.Fatal("lost context limit")
+	}
+	if err = m.history.Append(agent.Turn{ContextTokens: 300, Messages: []agent.Message{{Role: "user", Text: "hello"}}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string) {
+		t.Helper()
+		if view := m.View().Content; !strings.Contains(view, label) {
+			t.Fatal(view, label)
+		}
+	}
+	check("~30% context")
+	m.turn, _ = submission{text: strings.Repeat("a", 400)}.start(m.account, 80)
+	defer m.turn.cancel()
+	check("~40% context")
+	m.turn.receive(agent.Event{ContextTokens: 800}, 80, 24)
+	check("~80% context")
+	m.turn = nil
+	m.Window = 0
+	check("~300 tokens")
+	m.choose(commands, option{id: "/new"})
+	check("~0 tokens")
+	m.choose(commands, option{id: "/resume"})
+	check("~300 tokens")
 }

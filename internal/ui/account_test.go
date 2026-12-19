@@ -12,7 +12,7 @@ func TestConfig(t *testing.T) {
 	if e != nil || a.Mode != agent.Restricted {
 		t.Fatal(e)
 	}
-	a.config = config{auth.Chat, "fast", agent.Full}
+	a.config = config{Provider: auth.Chat, Model: "fast", Mode: agent.Full}
 	if e = a.save(); e != nil {
 		t.Fatal(e)
 	}

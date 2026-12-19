@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,18 +27,39 @@ const (
 )
 
 type output struct {
-	Buffer    bytes.Buffer
-	truncated bool
+	data []byte
+	size int
 }
+
+const (
+	outputHead = 8 << 10
+	outputTail = 4 << 10
+)
 
 func (o *output) Write(p []byte) (int, error) {
 	n := len(p)
-	if n > maxOutput-o.Buffer.Len() {
-		p = p[:maxOutput-o.Buffer.Len()]
-		o.truncated = true
+	o.size += n
+	keep := min(n, maxOutput-len(o.data))
+	o.data = append(o.data, p[:keep]...)
+	if rest := p[keep:]; len(rest) > 0 {
+		// Reuse the end of the full buffer for late diagnostics.
+		tail := o.data[maxOutput-outputTail:]
+		if len(rest) >= len(tail) {
+			copy(tail, rest[len(rest)-len(tail):])
+		} else {
+			copy(tail, tail[len(rest):])
+			copy(tail[len(tail)-len(rest):], rest)
+		}
 	}
-	o.Buffer.Write(p)
 	return n, nil
+}
+
+func (o *output) String() string {
+	if o.size <= maxOutput {
+		return string(o.data)
+	}
+	return fmt.Sprintf("%s\n[output clipped: %d bytes omitted. Narrow the command for details.]\n%s",
+		o.data[:outputHead], o.size-outputHead-outputTail, o.data[maxOutput-outputTail:])
 }
 
 func isolation() bool {
@@ -53,7 +73,7 @@ func isolation() bool {
 func run(ctx context.Context, dir, command string, isolated bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	args := []string{"/bin/bash", "--noprofile", "--norc", "-c", command}
+	args := []string{"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command}
 	if isolated {
 		root, err := filepath.EvalSymlinks(dir)
 		if err != nil {
@@ -81,40 +101,46 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	if buf.truncated {
-		buf.Buffer.WriteString("\n[output clipped at 32 KiB]")
-	}
-	return buf.Buffer.String(), err
+	return buf.String(), err
 }
 
-func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
-	ask := func() bool {
-		answer := make(chan bool, 1)
-		send(Event{Command: cmd, Approval: answer})
+func (d *directions) ask(ctx context.Context, cmd string, send func(Event)) bool {
+	answer := make(chan bool, 1)
+	send(Event{Command: cmd, Approval: answer})
+	select {
+	case d.next = <-d.inbox:
+		return false
+	case ok := <-answer:
+		return ok && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (d *directions) finishJob(ctx context.Context, dir string, j job, send func(Event)) (string, bool) {
+	for !d.pending() {
+		var r commandOutput
 		select {
-		case ok := <-answer:
-			return ok
-		case <-ctx.Done():
-			return false
+		case r = <-j.done:
+		case d.next = <-d.inbox:
+			continue
 		}
-	}
-	isolated := mode == Auto && isolation()
-	if !isolated && mode != Full && !ask() {
-		return "Denied by user. Do not retry.", false
-	}
-	if ctx.Err() != nil {
-		return "Stopped", false
-	}
-	send(Event{Command: cmd})
-	out, err := run(ctx, dir, cmd, isolated)
-	if isolated && err != nil && ctx.Err() == nil && (strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
-		if !ask() || ctx.Err() != nil {
+		denied := j.isolated && r.err != nil &&
+			(strings.Contains(r.text, "Operation not permitted") || strings.Contains(r.text, "Permission denied"))
+		if !denied || ctx.Err() != nil {
+			return commandResult(r.text, r.err, j.isolated), true
+		}
+		if !d.ask(ctx, j.command, send) {
 			return "Denied outside the read-only sandbox. Do not retry.", false
 		}
-		send(Event{Command: cmd})
-		out, err = run(ctx, dir, cmd, false)
-		isolated = false
+		send(Event{Command: j.command})
+		j = startJob(ctx, dir, j.command, false)
 	}
+	d.jobs = append(d.jobs, j)
+	return "Running in the background. Do not repeat the command.", true
+}
+
+func commandResult(out string, err error, isolated bool) string {
 	status := "exit 0"
 	if err != nil {
 		status = err.Error()
@@ -125,5 +151,5 @@ func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string,
 			status = "timed out after 2 minutes"
 		}
 	}
-	return fmt.Sprintf("%s\n%s", status, out), true
+	return fmt.Sprintf("%s\n%s", status, out)
 }

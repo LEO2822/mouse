@@ -12,17 +12,24 @@ import (
 const (
 	providers = "Choose a provider"
 	models    = "Models"
+	efforts   = "Reasoning effort"
 	modes     = "Permissions"
 	commands  = "Commands"
 	confirm   = "Allow full access?"
 )
 
 type option struct{ id, label, hint string }
+type modelChoice struct {
+	picker menu
+	query  string
+	model  option
+}
 type menu struct {
 	title   string
 	caption string
 	items   []option
 	pos     int
+	parent  *modelChoice
 }
 
 func providerMenu(first bool) menu {
@@ -38,8 +45,12 @@ func providerMenu(first bool) menu {
 func commandMenu() menu {
 	return menu{title: commands, items: []option{
 		{"/model", "/model", "Choose a model"},
+		{"/effort", "/effort", "Change reasoning effort"},
 		{"/provider", "/provider", "Connect or switch accounts"},
 		{"/mode", "/mode", "Change Bash permissions"},
+		{"/stash", "/stash", "Restore a saved draft"},
+		{"/copy", "/copy", "Copy the last reply as Markdown"},
+		{"/clear", "/clear", "Clear the screen, keep the session"},
 		{"/new", "/new", "Start a new session"},
 		{"/resume", "/resume", "Load the last session here"},
 		{"/compact", "/compact", "Summarize history with the model"},
@@ -47,6 +58,23 @@ func commandMenu() menu {
 		{"/quit", "/quit", "Close Mouse"},
 	}}
 }
+func effortMenu(levels []string, current string) menu {
+	m := menu{title: efforts, items: []option{{"", "Default", "Let the model decide"}}}
+	labels := map[string]string{"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
+	for _, id := range levels {
+		label := labels[id]
+		if label == "" {
+			label = strings.ToUpper(id[:1]) + id[1:]
+		}
+		m.items = append(m.items, option{id, label, ""})
+		if id == current {
+			m.pos = len(m.items) - 1
+		}
+	}
+	m.items[m.pos].hint = "✓ " + m.items[m.pos].hint
+	return m
+}
+
 func modeMenu(current string) menu {
 	m := menu{title: modes, items: []option{
 		{agent.Restricted, "Restricted", "Ask before every command"},
@@ -67,6 +95,9 @@ func modelMenu(list []agent.Model, current string) menu {
 		hint := ""
 		if v.Context > 0 {
 			hint = fmt.Sprintf("%dK context", v.Context/1000)
+		}
+		if len(v.Efforts) > 0 {
+			hint = strings.TrimSpace(hint + "  → effort")
 		}
 		if v.ID == current {
 			m.pos = i
@@ -112,6 +143,9 @@ func (m menu) render(query string, w, h int) string {
 	}
 	rule := lipgloss.NewStyle().Foreground(lipgloss.Color("238")).Render(strings.Repeat("─", max(1, w-1)))
 	title := m.title
+	if m.parent != nil {
+		title += " · " + m.parent.model.label
+	}
 	if m.title == models {
 		if m.caption != "" {
 			title += " · " + m.caption
@@ -144,6 +178,8 @@ func (m menu) render(query string, w, h int) string {
 	keys := "↑↓ navigate    enter use    esc close"
 	if m.title == models {
 		keys = "type to filter    " + keys
+	} else if m.parent != nil {
+		keys = "↑↓ move   ← back   enter use   esc back"
 	}
 	if len([]rune(keys)) >= w {
 		keys = "↑↓ move  ↵ use  esc back"
