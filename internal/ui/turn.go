@@ -107,6 +107,9 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 	}
 	if e.Command != "" {
 		t.command = e.Command
+		if e.Remaining > 1 && e.Approval == nil {
+			t.command = fmt.Sprintf("%d parallel calls", e.Remaining)
+		}
 		t.generating = false
 	}
 	if e.ContextTokens > 0 {
@@ -170,6 +173,7 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		t.approval = nil
 		t.calls = append(t.calls, result(e))
 		t.command = ""
+		t.waiting = e.Remaining > 0
 	}
 	if e.Delta != "" {
 		output = t.flushCalls(output, w)

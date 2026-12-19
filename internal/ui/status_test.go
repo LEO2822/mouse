@@ -47,6 +47,23 @@ func TestActivity(t *testing.T) {
 	check(65, "Generating (1m05s) (↑~32 ↓~13)")
 }
 
+func TestParallelActivity(t *testing.T) {
+	a := active{start: time.Now()}
+	a.receive(agent.Event{Command: "pwd", Remaining: 1}, 80, 24)
+	a.receive(agent.Event{Command: "ls", Remaining: 2}, 80, 24)
+	if !strings.Contains(a.display(80, 24), "2 parallel calls") {
+		t.Fatal(a.display(80, 24))
+	}
+	a.receive(agent.Event{Command: "pwd", Result: "exit 0", Ran: true, Remaining: 1}, 80, 24)
+	if !strings.Contains(a.display(80, 24), "Running") {
+		t.Fatal("still waiting for ls")
+	}
+	a.receive(agent.Event{Command: "ls", Result: "exit 0", Ran: true}, 80, 24)
+	if view := a.display(80, 24); !strings.Contains(view, "Thinking") || !strings.Contains(view, "2 calls") {
+		t.Fatal(view)
+	}
+}
+
 func TestCompacting(t *testing.T) {
 	m, err := New(t.TempDir(), "workspace")
 	if err != nil {
