@@ -21,6 +21,22 @@ Run the executable from the project you want to work on. Each Bash command start
 OpenRouter also reads `OPENROUTER_API_KEY`. This takes priority over the saved key.
 ChatGPT requires an eligible account with plan usage enabled. [Check availability](https://developers.openai.com/siwc/token-sharing-open-source).
 
+## Unattended runs
+
+Select a provider, model and effort in Mouse once. Pipe one plain prompt into each run.
+
+```sh
+printf '%s\n' 'Describe this project' | ./mouse --run --timeout 5m --max-steps 24 --max-commands 48
+```
+
+Each run starts fresh, skips file mentions, and saves no session. The default timeout is 10 minutes after input closes.
+Mouse uses Auto mode and stops if a command needs approval. Without a sandbox, Bash requires approval.
+Only use `--run --full-access` inside a disposable, isolated environment. It runs commands with your user permissions without asking.
+
+After setup, stdout contains one JSON object with the model, effort, provider, reply or error, command count, reported tokens and elapsed milliseconds.
+Usage can be zero if the provider omits it. Input and setup errors go to stderr. Errors exit nonzero.
+A zero exit means the turn finished. Check the actual work separately.
+
 ## Working in the terminal
 
 ```text
