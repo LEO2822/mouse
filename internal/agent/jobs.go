@@ -16,22 +16,13 @@ type job struct {
 
 // Only an already authorized invocation may continue in the background.
 // Any retry outside the sandbox still needs a foreground permission check.
-func (d *directions) execute(ctx context.Context, dir, cmd string, isolated bool) (string, error) {
-	if d.inbox == nil {
-		return run(ctx, dir, cmd, isolated)
-	}
+func startJob(ctx context.Context, dir, cmd string, isolated bool) job {
 	done := make(chan commandOutput, 1)
 	go func() {
 		out, err := run(ctx, dir, cmd, isolated)
 		done <- commandOutput{out, err}
 	}()
-	select {
-	case r := <-done:
-		return r.text, r.err
-	case d.next = <-d.inbox:
-		d.jobs = append(d.jobs, job{command: cmd, isolated: isolated, done: done})
-		return "", nil
-	}
+	return job{command: cmd, isolated: isolated, done: done}
 }
 
 // Keep one tool result per call. Replace the placeholder when Bash exits.

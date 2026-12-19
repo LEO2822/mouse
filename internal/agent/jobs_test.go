@@ -62,7 +62,8 @@ func TestStopBackgroundBash(t *testing.T) {
 	in := make(chan FollowUp, 1)
 	in <- FollowUp{Text: "redirect"}
 	d := directions{inbox: in}
-	d.execute(ctx, t.TempDir(), "sleep 20", false)
+	dir := t.TempDir()
+	d.finishJob(ctx, dir, startJob(ctx, dir, "sleep 20", false), func(Event) {})
 	cancel()
 	select {
 	case r := <-d.jobs[0].done:

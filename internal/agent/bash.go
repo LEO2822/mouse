@@ -104,41 +104,42 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	return buf.String(), err
 }
 
-func (d *directions) bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
-	ask := func() bool {
-		answer := make(chan bool, 1)
-		send(Event{Command: cmd, Approval: answer})
+func (d *directions) ask(ctx context.Context, cmd string, send func(Event)) bool {
+	answer := make(chan bool, 1)
+	send(Event{Command: cmd, Approval: answer})
+	select {
+	case d.next = <-d.inbox:
+		return false
+	case ok := <-answer:
+		return ok && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (d *directions) finishJob(ctx context.Context, dir string, j job, send func(Event)) (string, bool) {
+	for !d.pending() {
+		var r commandOutput
 		select {
+		case r = <-j.done:
 		case d.next = <-d.inbox:
-			return false
-		case ok := <-answer:
-			return ok
-		case <-ctx.Done():
-			return false
+			continue
 		}
-	}
-	isolated := mode == Auto && isolation()
-	if !isolated && mode != Full && !ask() {
-		return "Denied by user. Do not retry.", false
-	}
-	if ctx.Err() != nil {
-		return "Stopped", false
-	}
-	send(Event{Command: cmd})
-	out, err := d.execute(ctx, dir, cmd, isolated)
-	if isolated && err != nil && ctx.Err() == nil && (strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
-		if !ask() || ctx.Err() != nil {
+		denied := j.isolated && r.err != nil &&
+			(strings.Contains(r.text, "Operation not permitted") || strings.Contains(r.text, "Permission denied"))
+		if !denied || ctx.Err() != nil {
+			return commandResult(r.text, r.err, j.isolated), true
+		}
+		if !d.ask(ctx, j.command, send) {
 			return "Denied outside the read-only sandbox. Do not retry.", false
 		}
-		send(Event{Command: cmd})
-		out, err = d.execute(ctx, dir, cmd, false)
-		isolated = false
+		send(Event{Command: j.command})
+		j = startJob(ctx, dir, j.command, false)
 	}
-	if d.next.Text != "" {
-		return "Running in the background. Do not repeat the command.", true
-	}
-	return commandResult(out, err, isolated), true
+	d.jobs = append(d.jobs, j)
+	return "Running in the background. Do not repeat the command.", true
 }
+
 func commandResult(out string, err error, isolated bool) string {
 	status := "exit 0"
 	if err != nil {
