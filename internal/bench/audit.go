@@ -11,7 +11,6 @@ import (
 	"math/rand/v2"
 )
 
-// Only numbers and booleans cross the review boundary.
 type Audit struct {
 	Pilot  bool
 	Trials []observation
@@ -19,10 +18,50 @@ type Audit struct {
 
 type observation struct {
 	Round, Task, Participant, Requests, Input, Output int
-	PeakTools, FilteredTools                          int `json:",omitempty"`
+	PeakTools, FilteredTools                          int
+	ToolsMeasured                                     bool
 	BudgetFailure, Timeout                            bool
 	ActiveMS                                          int64
 	Pass                                              bool
+}
+
+type position struct {
+	Attempts, Passed, BudgetFailures, Timeouts int
+}
+
+type overview struct {
+	Pilot                            bool
+	Positions                        []position
+	FilteredTrials, UnmeasuredTrials int
+}
+
+// Every position in a full run contains each harness equally often. The pilot
+// uses one combined bucket because position alone would identify the client.
+func (a Audit) Summary() overview {
+	n := len(agents)
+	if a.Pilot {
+		n = 1
+	}
+	s := overview{Pilot: a.Pilot, Positions: make([]position, n)}
+	for i, trial := range a.Trials {
+		p := &s.Positions[i%n]
+		p.Attempts++
+		if trial.Pass {
+			p.Passed++
+		}
+		if trial.Timeout {
+			p.Timeouts++
+		}
+		if trial.BudgetFailure {
+			p.BudgetFailures++
+		}
+		if !trial.ToolsMeasured {
+			s.UnmeasuredTrials++
+		} else if trial.FilteredTools > 0 {
+			s.FilteredTrials++
+		}
+	}
+	return s
 }
 
 // Inspect a trusted controller log for consistency, without running submitted code.
@@ -39,9 +78,20 @@ func Inspect(in io.Reader) (Audit, error) {
 		group, pos := n/len(agents), n%len(agents)
 		round, i := group/len(suite), group%len(suite)
 		who := (round + i + pos) % len(agents)
-		var a attempt
-		if round >= len(agents) || json.Unmarshal(scan.Bytes(), &a) != nil {
+		var row struct {
+			attempt
+			PeakTools, FilteredTools *int
+		}
+		if round >= len(agents) || json.Unmarshal(scan.Bytes(), &row) != nil {
 			return Audit{}, fmt.Errorf("invalid record %d", n+1)
+		}
+		a := row.attempt
+		measured := row.PeakTools != nil && row.FilteredTools != nil
+		if measured {
+			a.PeakTools, a.FilteredTools = *row.PeakTools, *row.FilteredTools
+			if a.PeakTools < 0 || a.FilteredTools < 0 {
+				return Audit{}, fmt.Errorf("invalid tool counts in record %d", n+1)
+			}
 		}
 		if n == 0 {
 			model = a.Model
@@ -83,7 +133,8 @@ func Inspect(in io.Reader) (Audit, error) {
 		audit.Trials = append(audit.Trials, observation{
 			Round: a.Round, Task: i + 1, Participant: names[who] + 1, Requests: a.Requests,
 			Input: a.Input, Output: a.Output, ActiveMS: a.DurationMS - a.RelayMS, Pass: a.Status == "pass",
-			PeakTools: a.PeakTools, FilteredTools: a.FilteredTools, BudgetFailure: a.Detail == errBudget.Error(), Timeout: a.Detail == errTimeout.Error(),
+			PeakTools: a.PeakTools, FilteredTools: a.FilteredTools, ToolsMeasured: measured,
+			BudgetFailure: a.Detail == errBudget.Error(), Timeout: a.Detail == errTimeout.Error(),
 		})
 	}
 	if err := scan.Err(); err != nil {
