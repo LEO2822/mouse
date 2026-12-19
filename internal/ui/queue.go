@@ -14,7 +14,7 @@ func (m *App) queueLine() string {
 	if len(m.queue) == 0 || m.turn.approval != nil {
 		return ""
 	}
-	return "  " + dim.Render(clip(fmt.Sprintf("%d queued · ctrl+g edit last · %s", len(m.queue), m.queue[len(m.queue)-1]), inner(m.width))) + "\n"
+	return "  " + dim.Render(clip(fmt.Sprintf("%d queued · ctrl+g edit last · %s", len(m.queue), m.queue[len(m.queue)-1].text), inner(m.width))) + "\n"
 }
 
 func (m *App) enqueue() {
@@ -30,7 +30,11 @@ func (m *App) enqueue() {
 		m.notice = "Queue full · draft kept"
 		return
 	}
-	m.queue = append(m.queue, text)
+	draft, ok := m.prepare(text)
+	if !ok {
+		return
+	}
+	m.queue = append(m.queue, draft)
 	m.prompts.reset()
 	m.prompt.Reset()
 	m.notice = ""
@@ -42,8 +46,8 @@ func (m *App) editQueued() {
 		return
 	}
 	last := len(m.queue) - 1
-	m.prompt.SetValue(m.queue[last])
-	m.queue[last] = ""
+	m.prompt.SetValue(m.queue[last].text)
+	m.queue[last] = submission{}
 	m.queue = m.queue[:last]
 	m.prompts.reset()
 	m.notice = ""
@@ -59,11 +63,11 @@ func (m *App) finishTurn(f finished) tea.Cmd {
 	}
 	if !t.saved || time.Now().Before(m.interruptUntil) {
 		if m.prompt.Value() == "" {
-			m.prompt.SetValue(m.queue[0])
+			m.prompt.SetValue(m.queue[0].text)
 			m.queue = m.queue[1:]
 		}
-		for _, text := range m.queue {
-			m.prompts.add(text)
+		for _, draft := range m.queue {
+			m.prompts.add(draft.text)
 		}
 		if len(m.queue) > 0 {
 			m.notice = "Queue stopped · ↑ recall unsent prompts"
@@ -71,11 +75,11 @@ func (m *App) finishTurn(f finished) tea.Cmd {
 		m.queue = nil
 		return printReply
 	}
-	text := m.queue[0]
-	m.queue[0] = ""
+	draft := m.queue[0]
+	m.queue[0] = submission{}
 	m.queue = m.queue[1:]
-	m.prompts.add(text)
+	m.prompts.add(draft.text)
 	var next tea.Cmd
-	m.turn, next = startTurn(m.account, text, m.width)
+	m.turn, next = draft.start(m.account, m.width)
 	return tea.Sequence(printReply, next)
 }

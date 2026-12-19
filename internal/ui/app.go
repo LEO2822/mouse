@@ -25,7 +25,7 @@ type App struct {
 	notice           string
 	busy             context.CancelFunc
 	turn             *active
-	queue            []string
+	queue            []submission
 	interruptUntil   time.Time
 }
 
@@ -311,9 +311,13 @@ func (m *App) submit() tea.Cmd {
 		m.prompt.Reset()
 		return nil
 	}
+	draft, ok := m.prepare(input)
+	if !ok {
+		return nil
+	}
 	m.prompts.add(input)
 	m.prompt.Reset()
 	var cmd tea.Cmd
-	m.turn, cmd = startTurn(m.account, input, m.width)
+	m.turn, cmd = draft.start(m.account, m.width)
 	return cmd
 }
