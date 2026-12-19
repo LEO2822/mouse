@@ -2,12 +2,22 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func (d *directions) bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
+	args, _ := json.Marshal(bashInput{Command: cmd})
+	var turn Turn
+	if err := d.commands(ctx, dir, mode, []Call{{ID: "one", Args: string(args)}}, &turn, send); err != nil {
+		return err.Error(), false
+	}
+	return turn.Messages[0].Text, turn.Runs == 1
+}
 
 func TestBash(t *testing.T) {
 	d := t.TempDir()
