@@ -14,6 +14,8 @@ import (
 	"mouse/internal/auth"
 )
 
+const stashLimit = 20
+
 type stashed struct {
 	name, text string
 	saved      time.Time
@@ -29,7 +31,8 @@ type stash struct {
 func openStash(root, project string) (stash, error) {
 	key := sha256.Sum256([]byte(project))
 	s := stash{dir: filepath.Join(root, "stash", fmt.Sprintf("%x", key[:12]))}
-	return s, s.reload()
+	err := s.reload()
+	return s, err
 }
 
 func (s *stash) reload() error {
@@ -60,7 +63,7 @@ func (s *stash) reload() error {
 			return err
 		}
 		items = append(items, stashed{entry.Name(), string(data), info.ModTime()})
-		if len(items) == 20 {
+		if len(items) == stashLimit {
 			break
 		}
 	}
@@ -73,7 +76,8 @@ func (s *stash) save(text string) error {
 	if err := s.reload(); err != nil {
 		return err
 	}
-	if len(s.items) >= 20 {
+	if len(s.items) >= stashLimit {
+		s.open = true
 		return errors.New("Stash full · remove a draft first")
 	}
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
