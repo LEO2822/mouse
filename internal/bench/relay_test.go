@@ -13,7 +13,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRelay(t *testing.T) {
-	r := relay{path: "/v1/responses", key: "test-only-key", model: "fixed"}
+	r := relay{key: "test-only-key", model: "fixed"}
 	r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		raw, _ := io.ReadAll(req.Body)
 		if req.URL.String() != "https://openrouter.ai/api/v1/responses" || req.Header.Get("Authorization") != "Bearer test-only-key" || bytes.Contains(raw, []byte("blocked")) || !bytes.Contains(raw, []byte("fixed")) || !bytes.Contains(raw, []byte("bash")) {
@@ -39,22 +39,19 @@ func TestUsageRequired(t *testing.T) {
 	r := relay{key: "test-key", client: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: {}\n\n"))}, nil
 	})}}
-	for _, path := range paths {
-		r.path = path
-		filtered, err := r.payload([]byte(`{"plugins":["blocked"],"provider":"blocked","tools":[{"type":"web_search","name":"blocked"}],"mcp_servers":["blocked"]}`))
-		if err != nil || bytes.Contains(filtered, []byte("blocked")) {
-			t.Fatal(err, string(filtered))
-		}
-		if _, err := r.exchange(t.Context(), []byte("{}")); err == nil || !strings.Contains(err.Error(), "missing provider") {
-			t.Fatal(err)
-		}
+	filtered, err := r.payload([]byte(`{"plugins":["blocked"],"provider":"blocked","tools":[{"type":"web_search","name":"blocked"}],"mcp_servers":["blocked"]}`))
+	if err != nil || bytes.Contains(filtered, []byte("blocked")) {
+		t.Fatal(err, string(filtered))
+	}
+	if _, err := r.exchange(t.Context(), []byte("{}")); err == nil || !strings.Contains(err.Error(), "missing provider") {
+		t.Fatal(err)
 	}
 }
 
 func TestAccounting(t *testing.T) {
 	body := `data: {"message":{"usage":{"input_tokens":2,"cache_read_input_tokens":10,"cache_creation_input_tokens":4}}}
 data: {"usage":{"output_tokens":3,"cost":0.25}}`
-	r := relay{model: "test/model", key: "not-a-real-key", path: paths["claude"]}
+	r := relay{model: "test/model", key: "not-a-real-key"}
 	r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
