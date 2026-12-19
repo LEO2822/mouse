@@ -129,7 +129,8 @@ func (m *App) choose(title string, row option) tea.Cmd {
 		case "/copy":
 			return m.copyReply(clipboard.WriteAll)
 		case "/clear":
-			return tea.ClearScreen
+			// The inline renderer only erases its own rows. Clear the viewport first.
+			return tea.Sequence(tea.Raw("\x1b[H\x1b[2J"), tea.ClearScreen)
 		case "/new":
 			m.prompts = promptHistory{}
 			m.history = agent.NewHistory(m.store.Dir, m.dir, m.Provider)
