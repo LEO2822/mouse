@@ -126,6 +126,8 @@ func (m *App) choose(title string, row option) tea.Cmd {
 			var cmd tea.Cmd
 			m.turn, cmd = submission{text: row.id}.start(m.account, m.width)
 			return cmd
+		case "/stash":
+			m.showStash()
 		case "/copy":
 			return m.copyReply(clipboard.WriteAll)
 		case "/clear":
