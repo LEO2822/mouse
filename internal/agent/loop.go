@@ -15,6 +15,7 @@ const (
 type Limits struct{ Steps, Commands int }
 
 type Event struct {
+	Compacting             bool
 	Delta, Command, Result string
 	Steered, Settled       string
 	Background, Waiting    bool
@@ -26,6 +27,8 @@ type Event struct {
 	RetryAt                time.Time
 }
 type Turn struct {
+	summary       string
+	covered       int
 	Messages      []Message
 	Usage         Usage
 	Runs          int
@@ -52,7 +55,15 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		if d.pending() {
 			defer d.apply(&t, send)()
 		}
-		reply, u, err := d.complete(ctx, p, append(history, t.Messages...), send)
+		input := t.input(history)
+		if len(d.jobs) == 0 && step+1 < steps && p.nearLimit(input, &t) {
+			if err := p.summarize(ctx, input, &t, send); err != nil {
+				return t, err
+			}
+			step++
+			input = t.input(history)
+		}
+		reply, u, err := d.complete(ctx, p, input, send)
 		if err != nil {
 			return t, err
 		}

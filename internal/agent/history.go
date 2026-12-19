@@ -50,7 +50,8 @@ func (h History) ContextTokens() int { return h.tokens }
 func (h *History) keep(t Turn, size int) {
 	if t.Compacted {
 		h.turns = nil
-	} else if n := len(t.Messages); n > 0 {
+	}
+	if n := len(t.Messages); n > 0 && (!t.Compacted || n > 1) {
 		last := t.Messages[n-1]
 		if last.Role == "assistant" && len(last.Calls) == 0 && last.Text != "" {
 			h.lastReply = last.Text
@@ -71,18 +72,7 @@ func (h *History) keep(t Turn, size int) {
 	if h.tokens <= 0 || t.Compacted {
 		size := len(instructions)
 		for _, r := range h.turns {
-			for _, msg := range r.messages {
-				if len(msg.Items) > 0 {
-					for _, item := range msg.Items {
-						size += len(item)
-					}
-					continue
-				}
-				size += len(msg.Text) + len(msg.Reasoning)
-				for _, c := range msg.Calls {
-					size += len(c.Args) + len(c.Name)
-				}
-			}
+			size += messageBytes(r.messages)
 		}
 		h.tokens = (size + 3) / 4
 	}
@@ -92,6 +82,17 @@ func (h *History) Append(t Turn) error {
 	data, err := json.Marshal(t)
 	if err != nil {
 		return err
+	}
+	size := len(data) + 1
+	if t.summary != "" {
+		// Store the complete transcript followed by a small resume point.
+		t = Turn{Messages: t.input(nil), Compacted: true}
+		checkpoint, err := json.Marshal(t)
+		if err != nil {
+			return err
+		}
+		size = len(checkpoint) + 1
+		data = append(append(data, '\n'), checkpoint...)
 	}
 	if err = os.MkdirAll(filepath.Dir(h.path), 0700); err != nil {
 		return err
@@ -106,7 +107,7 @@ func (h *History) Append(t Turn) error {
 		return err
 	}
 	if closeErr == nil {
-		h.keep(t, len(data)+1)
+		h.keep(t, size)
 	}
 	return closeErr
 }
