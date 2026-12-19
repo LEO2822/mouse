@@ -14,6 +14,7 @@ import (
 )
 
 type config struct {
+	Window                int               `json:",omitempty"`
 	Efforts               map[string]string `json:",omitempty"`
 	Provider, Model, Mode string
 	Effort                string `json:",omitempty"`

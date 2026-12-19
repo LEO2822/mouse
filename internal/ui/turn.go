@@ -19,22 +19,23 @@ type finished struct {
 type pulse struct{ start time.Time }
 type active struct {
 	reveal
-	cancel                  context.CancelFunc
-	events                  chan tea.Msg
-	start                   time.Time
-	retryAt                 time.Time
-	text                    transcript
-	lines                   []string
-	rows                    []string
-	tail                    []string
-	command                 string
-	calls                   []call
-	approval                chan bool
-	usage                   agent.Usage
-	inputBytes, outputBytes int
-	generating              bool
-	compacting              bool
-	stopping                bool
+	cancel                      context.CancelFunc
+	events                      chan tea.Msg
+	start                       time.Time
+	retryAt                     time.Time
+	text                        transcript
+	lines                       []string
+	rows                        []string
+	tail                        []string
+	command                     string
+	calls                       []call
+	approval                    chan bool
+	usage                       agent.Usage
+	inputBytes, outputBytes     int
+	contextTokens, pendingBytes int
+	generating                  bool
+	compacting                  bool
+	stopping                    bool
 }
 
 func (t *active) tick() tea.Cmd {
@@ -46,6 +47,8 @@ func startTurn(a account, prompt string, w int) (*active, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &active{cancel: cancel, events: make(chan tea.Msg, 32), start: time.Now(), inputBytes: len(prompt)}
 	t.done = ctx.Done()
+	t.contextTokens = a.history.ContextTokens()
+	t.pendingBytes = len(prompt)
 	history := a.history.Messages()
 	compact := prompt == "/compact"
 	if compact {
@@ -96,6 +99,11 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		t.command = e.Command
 		t.generating = false
 	}
+	if e.ContextTokens > 0 {
+		t.contextTokens = e.ContextTokens
+		t.pendingBytes = 0
+	}
+	t.pendingBytes += len(e.Delta) + len(e.Result)
 	if e.Usage != (agent.Usage{}) {
 		t.usage = e.Usage
 		t.inputBytes, t.outputBytes = 0, 0

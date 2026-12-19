@@ -16,12 +16,12 @@ func (m *App) load(name, key string, login bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.busy = cancel
 	m.selectedProvider = name
-	m.levels = nil
+	m.catalog = nil
 	return m.connect(ctx, name, key, login)
 }
 
 func (m *App) openEffort() {
-	levels := m.levels[m.Model]
+	levels := m.catalog[m.Model].Efforts
 	if len(levels) == 0 && m.Effort == "" {
 		m.popup = menu{}
 		m.notice = "This model offers no reasoning levels"
@@ -32,7 +32,7 @@ func (m *App) openEffort() {
 
 func (m *App) savedEffort(model string) string {
 	level := m.Efforts[m.selectedProvider+"/"+model]
-	if slices.Contains(m.levels[model], level) {
+	if slices.Contains(m.catalog[model].Efforts, level) {
 		return level
 	}
 	return ""
@@ -45,7 +45,7 @@ func (m *App) pickModelEffort() {
 		return
 	}
 	row := rows[m.popup.pos]
-	levels := m.levels[row.id]
+	levels := m.catalog[row.id].Efforts
 	if len(levels) == 0 {
 		return
 	}
@@ -56,6 +56,11 @@ func (m *App) pickModelEffort() {
 	m.prompt.Reset()
 }
 
+func (m *App) keepModel() {
+	model := m.catalog[m.Model]
+	m.Window = model.Context
+	m.catalog = map[string]agent.Model{m.Model: model}
+}
 func (m *App) selectModel(row option, level string) tea.Cmd {
 	if m.Provider != m.selectedProvider {
 		m.Provider = m.selectedProvider
@@ -64,7 +69,7 @@ func (m *App) selectModel(row option, level string) tea.Cmd {
 	}
 	m.Model = row.id
 	m.rememberEffort(level)
-	m.levels = map[string][]string{m.Model: m.levels[m.Model]}
+	m.keepModel()
 	return m.persist("Using " + m.Provider + "  ·  " + row.label)
 }
 
@@ -106,7 +111,7 @@ func (m *App) choose(title string, row option) tea.Cmd {
 				m.popup = providerMenu(true)
 				return nil
 			}
-			if m.levels == nil || m.selectedProvider != m.Provider {
+			if m.catalog == nil || m.selectedProvider != m.Provider {
 				m.popup = menu{title: efforts}
 				return m.load(m.Provider, "", false)
 			}

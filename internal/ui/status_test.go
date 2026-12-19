@@ -88,3 +88,40 @@ func TestApprovalLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestContextIndicator(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(root, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.selectedProvider = "test"
+	m.catalog = map[string]agent.Model{"example": {Context: 1000}}
+	m.selectModel(option{id: "example"}, "")
+	m, err = New(root, "project")
+	if err != nil || m.Window != 1000 {
+		t.Fatal("lost context limit")
+	}
+	if err = m.history.Append(agent.Turn{ContextTokens: 300, Messages: []agent.Message{{Role: "user", Text: "hello"}}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string) {
+		t.Helper()
+		if view := m.View().Content; !strings.Contains(view, label) {
+			t.Fatal(view, label)
+		}
+	}
+	check("~30% context")
+	m.turn, _ = startTurn(m.account, strings.Repeat("a", 400), 80)
+	defer m.turn.cancel()
+	check("~40% context")
+	m.turn.receive(agent.Event{ContextTokens: 800}, 80, 24)
+	check("~80% context")
+	m.turn = nil
+	m.Window = 0
+	check("~300 tokens")
+	m.choose(commands, option{id: "/new"})
+	check("~0 tokens")
+	m.choose(commands, option{id: "/resume"})
+	check("~300 tokens")
+}

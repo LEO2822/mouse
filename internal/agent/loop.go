@@ -12,14 +12,16 @@ type Event struct {
 	Delta, Command, Result string
 	Approval               chan bool
 	Usage                  Usage
+	ContextTokens          int
 	Ran                    bool
 	RetryAt                time.Time
 }
 type Turn struct {
-	Messages  []Message
-	Usage     Usage
-	Runs      int
-	Compacted bool `json:",omitempty"`
+	Messages      []Message
+	Usage         Usage
+	Runs          int
+	ContextTokens int  `json:",omitempty"`
+	Compacted     bool `json:",omitempty"`
 }
 
 func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []Message, send func(Event)) (Turn, error) {
@@ -34,7 +36,8 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		}
 		t.Usage.In += u.In
 		t.Usage.Out += u.Out
-		send(Event{Usage: t.Usage})
+		t.ContextTokens = u.In + u.Out
+		send(Event{Usage: t.Usage, ContextTokens: t.ContextTokens})
 		t.Messages = append(t.Messages, reply)
 		if len(reply.Calls) == 0 {
 			return t, nil
