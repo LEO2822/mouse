@@ -19,10 +19,12 @@ const (
 )
 
 var errBudget = errors.New("attempt budget exhausted")
+var errContent = errors.New("unsupported input content")
 
 type usage struct {
 	Requests, Input, Output int
 	Reported                int
+	DurationMS, RelayMS     int64
 }
 
 type relay struct {
@@ -48,6 +50,7 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	case "/v1/responses":
 		dst["max_output_tokens"] = 4096
 		dst["store"] = false
+		dst["include"] = []string{"reasoning.encrypted_content"}
 	case "/v1/messages":
 		dst["max_tokens"] = 4096
 		dst["stream"] = src["stream"] == true
@@ -79,7 +82,7 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	}
 	for _, key := range []string{"input", "messages", "system"} {
 		if !textOnly(dst[key]) {
-			return nil, errors.New("unsupported input content")
+			return nil, errContent
 		}
 	}
 	return json.Marshal(dst)
@@ -171,9 +174,10 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 			out = max(out, u.Output, u.Completion)
 		}
 	}
-	if in > 0 {
-		r.Reported++
+	if in <= 0 || out <= 0 {
+		return nil, errors.New("missing provider token usage")
 	}
+	r.Reported++
 	r.Input += in
 	r.Output += out
 	if r.Input+r.Output > tokenCap {

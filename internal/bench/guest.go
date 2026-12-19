@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,19 +15,26 @@ import (
 var guestScript string
 
 var paths = map[string]string{"mouse": "/v1/chat/completions", "codex": "/v1/responses", "claude": "/v1/messages"}
+var errTimeout = errors.New("attempt timeout")
 
 type frame struct {
 	Request, Source []byte
-	Done            bool
+	Ready, Done     bool
 	Exit            int
 	Log             string
 }
 
 func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result frame, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	if strings.Contains(bin, ",") || paths[agent] == "" {
+		return result, errors.New("invalid guest configuration")
+	}
+	r.usage = usage{}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	boot := time.AfterFunc(time.Minute, func() { cancel(errors.New("guest startup timeout")) })
+	defer boot.Stop()
 	r.path = paths[agent]
-	cmd, cleanup := virtualMachine(ctx, guestScript, "--tmpfs", "/home", "--mount", "type=bind,source="+bin+",target=/opt/bench,readonly")
+	cmd, cleanup := virtualMachine(ctx, guestScript, "--tmpfs", "/home:size=256m", "--mount", "type=bind,source="+bin+",target=/opt/bench,readonly")
 	var diagnostic bounded
 	cmd.Stderr = &diagnostic
 	out, err := cmd.StdoutPipe()
@@ -43,9 +51,12 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	defer func() {
 		in.Close()
 		if err != nil {
-			cancel()
+			cancel(err)
 		}
 		wait := cmd.Wait()
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
 		if e := cleanup(); e != nil {
 			err = e
 		} else if err == nil && wait != nil {
@@ -60,6 +71,17 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 	}
 	s := bufio.NewScanner(out)
 	s.Buffer(nil, requestBytes*2)
+	var hello frame
+	if !s.Scan() || json.Unmarshal(s.Bytes(), &hello) != nil || !hello.Ready {
+		return result, errors.New("guest did not become ready")
+	}
+	boot.Stop()
+	start := time.Now()
+	timer := time.AfterFunc(5*time.Minute, func() { cancel(errTimeout) })
+	defer func() { timer.Stop(); r.DurationMS = time.Since(start).Milliseconds() }()
+	if err = writer.Encode(true); err != nil {
+		return result, err
+	}
 	for s.Scan() {
 		var f frame
 		if json.Unmarshal(s.Bytes(), &f) != nil {
@@ -68,7 +90,9 @@ func (r *relay) solve(ctx context.Context, bin, agent, prompt string) (result fr
 		if f.Done {
 			return f, nil
 		}
+		begin := time.Now()
 		data, e := r.exchange(ctx, f.Request)
+		r.RelayMS += time.Since(begin).Milliseconds()
 		if e != nil {
 			return result, e
 		}
