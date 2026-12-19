@@ -25,6 +25,7 @@ type account struct {
 	store auth.Store
 	config
 	history agent.History
+	Limits  agent.Limits
 }
 
 func openAccount(root, dir string) (account, error) {
@@ -75,7 +76,7 @@ func (a account) save() error {
 	return auth.Atomic(a.store.Dir, "config.json", data)
 }
 func (a account) provider() agent.Provider {
-	return agent.Provider{Name: a.Provider, Model: a.Model, Effort: a.Effort, Store: a.store}
+	return agent.Provider{Name: a.Provider, Model: a.Model, Effort: a.Effort, Store: a.store, Limits: a.Limits}
 }
 
 type catalog struct {
