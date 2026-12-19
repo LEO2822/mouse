@@ -31,6 +31,10 @@ func (m *App) stashKey(key string) bool {
 				return true
 			}
 			if err := s.save(m.prompt.Value()); err != nil {
+				if s.open {
+					m.files = nil
+					m.popup = menu{}
+				}
 				m.notice = clean(err.Error())
 				return true
 			}
@@ -75,8 +79,20 @@ func (m *App) stashKey(key string) bool {
 		}
 	case "esc", "ctrl+c", "alt+s", "ctrl+s":
 		s.open = false
+		m.notice = ""
 	}
 	return true
+}
+
+func (item stashed) preview() string {
+	if len(item.text) <= 512 {
+		return item.text
+	}
+	end := 512
+	for end > 0 && item.text[end]&0xc0 == 0x80 {
+		end--
+	}
+	return item.text[:end] + "…"
 }
 
 func (m *App) stashView() string {
@@ -89,7 +105,7 @@ func (m *App) stashView() string {
 	label := fmt.Sprintf("Stash %d", n)
 	if !s.open {
 		if m.prompt.Value() == "" {
-			label += " · tab restore · " + s.items[0].text
+			label += " · tab restore · " + s.items[0].preview()
 		}
 		return "  " + dim.Render(clip(label, w)) + "\n"
 	}
@@ -105,7 +121,7 @@ func (m *App) stashView() string {
 				age = item.saved.Format("Jan 2 15:04")
 			}
 		}
-		name := clip(item.text, max(1, w-len(age)-2))
+		name := clip(item.preview(), max(1, w-len(age)-2))
 		row := clip(name+"  "+age, w)
 		if i == s.pos {
 			lines = append(lines, accent.Render("› ")+bold.Render(row))
