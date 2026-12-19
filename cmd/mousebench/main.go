@@ -14,19 +14,39 @@ import (
 )
 
 func main() {
+	audit := flag.String("audit", "", "check an existing private log locally without model calls")
 	model := flag.String("model", "", "fixed plan model ID for every harness")
 	live := flag.Bool("live", false, "use the saved Mouse plan login for all attempts")
 	full := flag.Bool("full", false, "run all 90 attempts instead of the 3-attempt pilot")
 	out := flag.String("out", "dist/results-"+time.Now().UTC().Format("20060102T150405Z")+".jsonl", "new private attempt log")
 	flag.Parse()
-	if !*live || *model == "" || flag.NArg() != 0 {
+	if flag.NArg() != 0 || (*audit != "" && (*live || *full || *model != "")) || (*audit == "" && (!*live || *model == "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*model, *out, !*full); err != nil {
+	var err error
+	if *audit != "" {
+		err = inspect(*audit)
+	} else {
+		err = run(*model, *out, !*full)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func inspect(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	report, err := bench.Inspect(f)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(report)
 }
 
 func run(model, out string, pilot bool) error {
