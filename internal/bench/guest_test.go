@@ -19,7 +19,7 @@ var fake = map[string][]string{
 `,
 		`data: {"type":"response.output_text.delta","delta":"done"}
 
-data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":100,"output_tokens":5},"output":[]}}
+data: {"type":"response.completed","response":{"model":"test","usage":{"input_tokens":100,"output_tokens":5},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}}
 
 `},
 	"codex": {
@@ -30,14 +30,14 @@ event: response.output_item.done
 data: {"type":"response.output_item.done","item":{"type":"function_call","namespace":"functions","name":"exec_command","arguments":"{\"cmd\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}","call_id":"call_a","id":"fc_a"}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
+data: {"type":"response.completed","response":{"id":"resp_1","output":[{"type":"function_call","namespace":"functions","name":"exec_command","arguments":"{\"cmd\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}","call_id":"call_a","id":"fc_a"}],"status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `,
 		`event: response.output_item.done
 data: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
 
 event: response.completed
-data: {"type":"response.completed","response":{"id":"resp_2","status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
+data: {"type":"response.completed","response":{"id":"resp_2","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"status":"completed","model":"test","usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105}}}
 
 `},
 	"claude": {
