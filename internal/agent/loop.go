@@ -10,7 +10,8 @@ import (
 
 type Event struct {
 	Delta, Command, Result string
-	Steered                string
+	Steered, Settled       string
+	Background, Waiting    bool
 	Approval               chan bool
 	Usage                  Usage
 	ContextTokens          int
@@ -27,11 +28,19 @@ type Turn struct {
 
 func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []Message, inbox <-chan FollowUp, send func(Event)) (t Turn, err error) {
 	d := directions{inbox: inbox}
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		for _, j := range d.jobs {
+			<-j.done
+		}
+	}()
 	t = Turn{Messages: []Message{{Role: "user", Text: prompt}}}
 	for step := 0; step < 16; step++ {
 		if ctx.Err() != nil {
 			return t, ctx.Err()
 		}
+		d.collect(&t, send, false)
 		if d.pending() {
 			defer d.apply(&t, send)()
 		}
@@ -51,7 +60,11 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		}
 		t.Messages = append(t.Messages, reply)
 		if len(reply.Calls) == 0 {
-			return t, nil
+			d.collect(&t, send, true)
+			if d.next.Text != "" {
+				continue
+			}
+			return t, ctx.Err()
 		}
 		for _, c := range reply.Calls {
 			if d.pending() {
@@ -65,14 +78,21 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 			if t.Runs >= 32 {
 				return t, errors.New("command limit reached")
 			}
-			result, ran := bash(ctx, dir, mode, input.Command, send)
+			result, ran := d.bash(ctx, dir, mode, input.Command, send)
 			if ctx.Err() != nil {
 				return t, ctx.Err()
 			}
 			if ran {
 				t.Runs++
 			}
-			send(Event{Command: input.Command, Result: result, Ran: ran})
+			background := ran && d.next.Text != ""
+			if background {
+				d.jobs[len(d.jobs)-1].index = len(t.Messages)
+			}
+			if !ran && d.next.Text != "" {
+				result = "Skipped after user correction."
+			}
+			send(Event{Command: input.Command, Result: result, Ran: ran, Background: background})
 			t.Messages = append(t.Messages, Message{Role: "tool", ResultID: c.ID, Text: result})
 		}
 	}

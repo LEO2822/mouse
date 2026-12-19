@@ -17,11 +17,11 @@ func TestBash(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	if _, ran := bash(ctx, d, Restricted, "touch marker", no); ran {
+	if _, ran := new(directions).bash(ctx, d, Restricted, "touch marker", no); ran {
 		t.Fatal("ran denied command")
 	}
 	t.Setenv("OPENROUTER_API_KEY", "fake")
-	out, ran := bash(ctx, d, Full, "echo \"$OPENROUTER_API_KEY\"; exit 4", no)
+	out, ran := new(directions).bash(ctx, d, Full, "echo \"$OPENROUTER_API_KEY\"; exit 4", no)
 	if !ran || strings.Contains(out, "fake") || !strings.HasPrefix(out, "exit status 4") {
 		t.Fatal(out)
 	}
@@ -64,7 +64,7 @@ func TestIsolation(t *testing.T) {
 		}
 	}
 	asked := false
-	_, ran := bash(ctx, d, Auto, "echo write > inside", func(e Event) {
+	_, ran := new(directions).bash(ctx, d, Auto, "echo write > inside", func(e Event) {
 		if e.Approval != nil {
 			asked = true
 			e.Approval <- false
@@ -76,7 +76,7 @@ func TestIsolation(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(d, "inside")); string(b) != "test" {
 		t.Fatal("unexpected write")
 	}
-	_, ran = bash(ctx, d, Auto, "echo write > inside", func(e Event) {
+	_, ran = new(directions).bash(ctx, d, Auto, "echo write > inside", func(e Event) {
 		if e.Approval != nil {
 			e.Approval <- true
 		}
