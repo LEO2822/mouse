@@ -75,7 +75,7 @@ Mouse keeps up to 100 prompts in memory, skipping consecutive duplicates. Menus 
 ## Steering
 
 - During a reply, Mouse stops the stream and sends the correction with the conversation and any partial reply.
-- A running Bash command continues in the background. Mouse skips any remaining commands from the old request.
+- Running Bash commands continue in the background. Mouse skips any commands from the old request that have not started.
 - The next model request can start immediately. Mouse waits for background commands to finish before saving the turn and starting queued work.
 - Esc twice or Ctrl+C stops the turn and its background commands. Changes already made remain.
 - During `/compact`, your correction waits for the summary. Press ↑ in an empty prompt to edit a pending correction before Mouse takes it.
@@ -158,7 +158,17 @@ Auto uses macOS `sandbox-exec`. It permits reading the workspace and system reso
 A permission error can trigger a request to retry the entire command outside the sandbox.
 Use Restricted in sensitive folders. Approving a command permits access beyond the project folder.
 
-Bash runs noninteractively with a two-minute timeout. Mouse sends up to 32 KiB of combined output per command to the selected model.
+## Bash execution
+
+Mouse asks the model to group related file reads in one command and filter large results locally.
+In Auto with the macOS sandbox or Full access, Mouse runs up to four independent reads at once.
+The model marks reads as independent. In Full access this is a scheduling hint. It does not prevent writes.
+Commands without that hint and commands requiring approval run one at a time.
+Each call keeps its own shell, exit status and output. Results return in request order.
+
+Bash runs noninteractively with a two-minute timeout and `pipefail` enabled.
+A failed pipeline stage can fail the command even if the final stage succeeds.
+Mouse returns up to 32 KiB of combined output per command. For longer output it keeps the first 8 KiB and last 4 KiB, with a notice in between.
 A turn allows up to 16 model steps and 32 executed commands.
 
 ## Local data
