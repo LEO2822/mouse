@@ -142,7 +142,9 @@ Mouse retries temporary HTTP errors and timeouts up to twice before a stream ope
 It waits one second, then two seconds. It honors longer provider delays up to 30 seconds and stops if asked to wait longer.
 Retries do not repeat Bash commands.
 
-Compaction is manual. It uses a model request with tools disabled and can count toward your plan or API usage.
+Mouse summarizes earlier work automatically at about 80% of the model window or 192 KiB of message content.
+It waits for background commands and reserves one request for the next reply. Use `/compact` to summarize sooner.
+Each automatic summary uses one model request from the turn limit and counts toward usage. Tools stay disabled during summaries.
 After a successful summary, future turns and `/resume` use that summary. The original turns remain in the local session file.
 Stopping compaction leaves the current history intact.
 
