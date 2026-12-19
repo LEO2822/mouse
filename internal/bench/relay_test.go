@@ -27,7 +27,7 @@ func TestRelay(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	_, err := r.exchange(t.Context(), []byte(`{"input":[{"role":"user","content":"solve"}],"model":"blocked","plugins":["blocked"],"tools":[{"type":"function","name":"exec_command"},{"type":"web_search","name":"blocked"},{"type":"namespace","name":"local","tools":[{"type":"function","name":"bash"},{"type":"web_search","name":"blocked"}]}]}`))
-	if err != nil || r.Input != 45 || r.Output != 6 {
+	if err != nil || r.Input != 45 || r.Output != 6 || r.PeakTools != 2 || r.FilteredTools != 2 {
 		t.Fatal(err, r.usage)
 	}
 	if _, err = r.payload([]byte(`{"input":[{"content":[{"type":"input_image"}]}]}`)); err == nil {

@@ -45,6 +45,8 @@ class Messages:
             for tool in src.get("tools", [])
             if "input_schema" in tool and tool.get("type", "custom") == "custom"
         ]
+        skipped = len(src.get("tools", [])) - len(tools)
+        tools.extend({"type": "unsupported"} for _ in range(skipped))
         items = []
         for message in src["messages"]:
             content = message["content"]

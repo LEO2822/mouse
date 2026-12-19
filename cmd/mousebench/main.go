@@ -64,5 +64,5 @@ func run(model, out string, pilot bool) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"pilot": pilot, "model": model, "scores": scores})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"pilot": pilot, "model": model, "limits": bench.Limits(), "scores": scores})
 }

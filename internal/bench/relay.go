@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 const (
@@ -15,16 +16,25 @@ const (
 	requestBytes  = 384 << 10
 	responseBytes = 4 << 20
 	tokenCap      = 200000
+	replyCap      = 4096
+	activeLimit   = 5 * time.Minute
 )
+
+func Limits() map[string]int {
+	return map[string]int{
+		"requests": requestCap, "tokens": tokenCap, "outputPerRequest": replyCap, "activeSeconds": int(activeLimit.Seconds()),
+	}
+}
 
 var errBudget = errors.New("attempt budget exhausted")
 var errContent = errors.New("unsupported input content")
 
 type usage struct {
-	Requests, Input, Output int
-	Reported                int
-	DurationMS, RelayMS     int64
-	ServedModel             string
+	Requests, Input, Output  int
+	Reported                 int
+	DurationMS, RelayMS      int64
+	ServedModel              string
+	PeakTools, FilteredTools int
 }
 
 type relay struct {
@@ -54,14 +64,17 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 	dst["include"] = []string{"reasoning.encrypted_content"}
 	if tools, ok := src["tools"].([]any); ok {
 		var safe, flat []any
+		kept := 0
 		for _, item := range tools {
 			tool, ok := item.(map[string]any)
 			if !ok {
+				r.FilteredTools++
 				continue
 			}
 			switch tool["type"] {
 			case "function", "custom":
 				flat = append(flat, tool)
+				kept++
 			case "namespace":
 				children, _ := tool["tools"].([]any)
 				var local []any
@@ -75,8 +88,13 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 					tool["tools"] = local
 					safe = append(safe, tool)
 				}
+				kept += len(local)
+				r.FilteredTools += len(children) - len(local)
+			default:
+				r.FilteredTools++
 			}
 		}
+		r.PeakTools = max(r.PeakTools, kept)
 		if len(flat) > 0 {
 			safe = append(safe, map[string]any{"type": "namespace", "name": "functions", "description": "Local tools", "tools": flat})
 		}
@@ -196,7 +214,7 @@ func (r *relay) account(data []byte) error {
 			r.Reported++
 			r.Input += in
 			r.Output += out
-			if out > 4096 || r.Input+r.Output > tokenCap {
+			if out > replyCap || r.Input+r.Output > tokenCap {
 				return errBudget
 			}
 			complete = true
