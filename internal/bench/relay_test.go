@@ -30,8 +30,13 @@ func TestRelay(t *testing.T) {
 	if err != nil || r.Input != 45 || r.Output != 6 || r.PeakTools != 2 || r.FilteredTools != 2 {
 		t.Fatal(err, r.usage)
 	}
-	if _, err = r.payload([]byte(`{"input":[{"content":[{"type":"input_image"}]}]}`)); err == nil {
-		t.Fatal("media allowed")
+	for _, bad := range []string{"null", "{", `{"input":[{"content":[{"type":"input_image"}]}]}`} {
+		if _, err = r.payload([]byte(bad)); !errors.Is(err, errContent) {
+			t.Fatal("expected unsupported request", err)
+		}
+	}
+	if _, err = r.payload(make([]byte, requestBytes+1)); !errors.Is(err, errBudget) {
+		t.Fatal("missing request cutoff", err)
 	}
 	r.Requests = requestCap
 	if _, err = r.exchange(t.Context(), nil); err != errBudget {

@@ -48,8 +48,11 @@ type relay struct {
 // extensions, remote tools or model. Only text coding tasks are supported.
 func (r *relay) payload(raw []byte) ([]byte, error) {
 	var src map[string]any
-	if len(raw) > requestBytes || json.Unmarshal(raw, &src) != nil || src == nil {
+	if len(raw) > requestBytes {
 		return nil, errBudget
+	}
+	if json.Unmarshal(raw, &src) != nil || src == nil {
+		return nil, errContent
 	}
 	input, ok := src["input"].([]any)
 	if !ok || len(input) == 0 || !textOnly(input) {
@@ -162,7 +165,7 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > responseBytes {
-		return nil, errBudget
+		return nil, errors.New("excessive model stream")
 	}
 	if bytes.Contains(data, []byte(key)) {
 		return nil, errors.New("unexpected credential in response")
