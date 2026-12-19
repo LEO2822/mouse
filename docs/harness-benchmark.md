@@ -110,6 +110,20 @@ The final JSON contains totals per harness. Compare passes first. Use elapsed ti
 | ActiveMS | Elapsed milliseconds excluding the model relay |
 | Tokens | Reported input plus output, including cached input |
 
+## Optional subscription review
+
+Use the existing Claude Code sign-in on the Mac for a second opinion. Pass an exact model ID.
+
+```sh
+./dist/mousebench --audit dist/results-EXAMPLE.jsonl --review-with claude-fable-5-2
+```
+
+This runs the local checks first. It sends only the numeric limits and anonymous observations to the official client.
+The reviewer runs with tools disabled in an empty directory. Its advice cannot change a grade.
+The client must report an active subscription and confirm the requested model. The command does not read its credentials.
+
+Review consumes your plan allowance. [Some models use extra credits even in a script](https://code.claude.com/docs/en/model-config#fable-and-usage-credits).
+Omit `--review-with` to keep the entire audit local.
 
 Do not include the pilot or scripted tests in the scores. Review failures before publishing a comparison.
 If you started Apple Container for this run, stop it with `container system stop` when no other work uses it.

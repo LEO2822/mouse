@@ -14,19 +14,20 @@ import (
 )
 
 func main() {
-	audit := flag.String("audit", "", "check an existing private log locally without model calls")
+	audit := flag.String("audit", "", "check an existing private log locally")
+	reviewer := flag.String("review-with", "", "send anonymous audit numbers to a fixed model through the signed-in review client")
 	model := flag.String("model", "", "fixed plan model ID for every harness")
 	live := flag.Bool("live", false, "use the saved Mouse plan login for all attempts")
 	full := flag.Bool("full", false, "run all 90 attempts instead of the 3-attempt pilot")
 	out := flag.String("out", "dist/results-"+time.Now().UTC().Format("20060102T150405Z")+".jsonl", "new private attempt log")
 	flag.Parse()
-	if flag.NArg() != 0 || (*audit != "" && (*live || *full || *model != "")) || (*audit == "" && (!*live || *model == "")) {
+	if flag.NArg() != 0 || (*audit != "" && (*live || *full || *model != "")) || (*audit == "" && (!*live || *model == "" || *reviewer != "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	var err error
 	if *audit != "" {
-		err = inspect(*audit)
+		err = inspect(*audit, *reviewer)
 	} else {
 		err = run(*model, *out, !*full)
 	}
@@ -36,7 +37,7 @@ func main() {
 	}
 }
 
-func inspect(path string) error {
+func inspect(path, reviewer string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -46,7 +47,14 @@ func inspect(path string) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(report)
+	if reviewer == "" {
+		return json.NewEncoder(os.Stdout).Encode(report)
+	}
+	note, err := review(report, reviewer)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"audit": report, "reviewer": reviewer, "advice": note})
 }
 
 func run(model, out string, pilot bool) error {
