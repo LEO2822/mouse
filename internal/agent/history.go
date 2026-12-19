@@ -20,6 +20,7 @@ type History struct {
 	path      string
 	turns     []record
 	lastReply string
+	tokens    int
 }
 type record struct {
 	messages []Message
@@ -44,6 +45,8 @@ func (h History) Messages() []Message {
 
 func (h History) LastReply() string { return h.lastReply }
 
+func (h History) ContextTokens() int { return h.tokens }
+
 func (h *History) keep(t Turn, size int) {
 	if t.Compacted {
 		h.turns = nil
@@ -54,14 +57,34 @@ func (h *History) keep(t Turn, size int) {
 		}
 	}
 	h.turns = append(h.turns, record{t.Messages, size})
+	h.tokens = t.ContextTokens
 	total := 0
 	for i := len(h.turns) - 1; i >= 0; i-- {
 		total += h.turns[i].size
 		if total > historyBytes {
 			clear(h.turns[:i+1])
 			h.turns = h.turns[i+1:]
+			h.tokens = 0
 			break
 		}
+	}
+	if h.tokens <= 0 || t.Compacted {
+		size := len(instructions)
+		for _, r := range h.turns {
+			for _, msg := range r.messages {
+				if len(msg.Items) > 0 {
+					for _, item := range msg.Items {
+						size += len(item)
+					}
+					continue
+				}
+				size += len(msg.Text) + len(msg.Reasoning)
+				for _, c := range msg.Calls {
+					size += len(c.Args) + len(c.Name)
+				}
+			}
+		}
+		h.tokens = (size + 3) / 4
 	}
 }
 

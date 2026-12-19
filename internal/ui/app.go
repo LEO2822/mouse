@@ -20,7 +20,7 @@ type App struct {
 	editor
 	popup            menu
 	selectedProvider string
-	levels           map[string][]string
+	catalog          map[string]agent.Model
 	width, height    int
 	notice           string
 	busy             context.CancelFunc
@@ -61,6 +61,9 @@ func (m *App) View() tea.View {
 		effort = " · " + clean(m.Effort)
 	}
 	status := mode + dim.Render(" · "+clip(m.Model, max(1, m.width-len(m.Mode)-len(effort)-4))+effort)
+	if m.Model != "" && !time.Now().Before(m.interruptUntil) {
+		status = m.withContext(status)
+	}
 	switch {
 	case m.turn != nil && !m.turn.stopping:
 		if time.Now().Before(m.interruptUntil) {
@@ -117,14 +120,12 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = clean(v.err.Error())
 			m.popup = providerMenu(false)
 		} else {
-			m.levels = make(map[string][]string)
+			m.catalog = make(map[string]agent.Model, len(v.list))
 			for _, model := range v.list {
-				if len(model.Efforts) > 0 {
-					m.levels[model.ID] = model.Efforts
-				}
+				m.catalog[model.ID] = model
 			}
 			if m.popup.title == efforts {
-				m.levels = map[string][]string{m.Model: m.levels[m.Model]}
+				m.keepModel()
 				m.openEffort()
 			} else {
 				m.popup = modelMenu(v.list, m.Model)

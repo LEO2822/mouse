@@ -105,7 +105,7 @@ func TestEffortByProviderAndModel(t *testing.T) {
 	m := reopen()
 	selectID := func(provider, model string, levels ...string) {
 		m.selectedProvider = provider
-		m.levels = map[string][]string{model: levels}
+		m.catalog = map[string]agent.Model{model: {Efforts: levels}}
 		m.choose(models, option{id: model})
 	}
 	selectID(auth.Router, "one", "ultra")
