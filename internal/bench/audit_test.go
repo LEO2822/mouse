@@ -53,6 +53,17 @@ func TestInspect(t *testing.T) {
 	check(records[:3], true)
 	check(records[:2], false)
 	check(records[:len(records)-1], false)
+	for _, reason := range []error{errTimeout, errBudget} {
+		rows := append([]attempt{}, records[:3]...)
+		rows[1].Status, rows[1].Detail, rows[1].Source, rows[1].SourceSHA256 = "fail", reason.Error(), "", ""
+		rows[1].usage = usage{DurationMS: activeLimit.Milliseconds()}
+		check(rows, true)
+		rows[1].Input = 1
+		check(rows, false)
+		rows[1].usage = usage{}
+		rows[1].Detail = ""
+		check(rows, false)
+	}
 	for _, mutate := range []func(*attempt){
 		func(a *attempt) { a.Agent = agents[2] }, func(a *attempt) { a.Seed++ },
 		func(a *attempt) { a.ServedModel = "other" }, func(a *attempt) { a.Prompt += "edited" },
