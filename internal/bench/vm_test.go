@@ -26,3 +26,26 @@ func TestGradingVM(t *testing.T) {
 		}
 	}
 }
+
+func TestReferencesVM(t *testing.T) {
+	if os.Getenv("MOUSE_VM_TEST") != "1" {
+		t.Skip("needs Apple Container")
+	}
+	code, err := os.ReadFile("testdata/references.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range suite {
+		t.Run(task.name, func(t *testing.T) {
+			cases := task.cases(95178)
+			ok, err := grade(t.Context(), string(code)+"\nsolve = "+task.name, cases)
+			if err != nil || !ok {
+				t.Fatalf("reference pass=%t err=%v", ok, err)
+			}
+			ok, err = grade(t.Context(), "def solve(xs): return 0", cases)
+			if err != nil || ok {
+				t.Fatalf("constant pass=%t err=%v", ok, err)
+			}
+		})
+	}
+}

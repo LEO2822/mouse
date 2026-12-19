@@ -99,3 +99,34 @@ func TestGuestVM(t *testing.T) {
 		})
 	}
 }
+
+func TestGuestBoundariesVM(t *testing.T) {
+	if os.Getenv("MOUSE_VM_TEST") != "1" {
+		t.Skip("needs Apple Container and Linux binaries")
+	}
+	t.Setenv("MOUSE_BENCH_CANARY", "host-only")
+	bin, _ := filepath.Abs("../../dist/bench")
+	for _, check := range []struct {
+		name, cmd string
+		status    int
+		invalid   bool
+	}{
+		{"symlink", "ln -sf /etc/passwd solution.py", 200, false},
+		{"host files and environment", "if [[ -z ${MOUSE_BENCH_CANARY+x} && ! -e /Users && ! -w /opt/bench/mouse && ! -w /etc && ! -e /opt/bench/testdata ]]; then rm solution.py; fi", 200, false},
+		{"provider failure", "", 503, true},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			r := relay{key: "test-only-key", model: "example/model"}
+			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+				reply := fake["mouse"][min(r.Requests-1, 1)]
+				reply = strings.ReplaceAll(reply, "echo 'def solve(xs): return sum(xs)' > solution.py", check.cmd)
+				return &http.Response{StatusCode: check.status, Body: io.NopCloser(strings.NewReader(reply))}, nil
+			})}
+			a := attempt{Agent: "mouse", Prompt: "solve"}
+			err := a.evaluate(t.Context(), &r, bin, []sample{{"[]", "0"}})
+			if (err != nil) != check.invalid || a.Status != "fail" || a.Source != "" || (!check.invalid && a.Detail != "exit 0, submission bytes 0") || (check.invalid && !strings.Contains(err.Error(), "503")) {
+				t.Fatalf("unexpected result: %v %+v", err, a)
+			}
+		})
+	}
+}
