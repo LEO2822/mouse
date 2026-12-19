@@ -17,9 +17,10 @@ import (
 )
 
 type Provider struct {
-	Name, Model, Effort string
-	Store               auth.Store
-	Limits              Limits
+	Limits                 Limits
+	Window, PreviousTokens int
+	Name, Model, Effort    string
+	Store                  auth.Store
 }
 type Model struct {
 	ID, Label string

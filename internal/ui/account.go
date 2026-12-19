@@ -76,7 +76,10 @@ func (a account) save() error {
 	return auth.Atomic(a.store.Dir, "config.json", data)
 }
 func (a account) provider() agent.Provider {
-	return agent.Provider{Name: a.Provider, Model: a.Model, Effort: a.Effort, Store: a.store, Limits: a.Limits}
+	return agent.Provider{
+		Name: a.Provider, Model: a.Model, Effort: a.Effort, Store: a.store,
+		Limits: a.Limits, Window: a.Window, PreviousTokens: a.history.ContextTokens(),
+	}
 }
 
 type catalog struct {

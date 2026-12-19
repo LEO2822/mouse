@@ -95,6 +95,9 @@ func (t *active) receive(e agent.Event, w, h int) tea.Cmd {
 		return t.wait
 	}
 	t.retryAt = e.RetryAt
+	if e.Compacting || e.Usage != (agent.Usage{}) || e.ContextTokens > 0 {
+		t.compacting = e.Compacting
+	}
 	if t.compacting {
 		t.outputBytes += len(e.Delta)
 		return t.wait
