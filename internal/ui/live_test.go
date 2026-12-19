@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,8 @@ func (d *demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 				return
 			case last.Content == "retry":
 				chunks = []string{"The provider ", "is available ", "again."}
+			case strings.Contains(last.Content, "fixture greeting"):
+				chunks = []string{"The file contains ", "a sample greeting."}
 			case last.Content == "highlight":
 				chunks = []string{"## Code review\n\n", "- [x] **Run `go test` locally**\n\n", "```go\nfunc greet() string {\n", "    return \"hello\" // Message\n}\n```\n\n", "Effort received by the test server: `" + request.Reasoning.Effort + "`."}
 			case last.Content == "burst":
@@ -96,6 +99,9 @@ func TestLive(t *testing.T) {
 	defer func() { http.DefaultTransport = old }()
 	a, e := New(t.TempDir(), t.TempDir())
 	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(a.dir, "greeting.txt"), []byte("fixture greeting"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = tea.NewProgram(a).Run(); e != nil {

@@ -33,14 +33,18 @@ Your prompt  ->  model  ->  reply
                   Bash
 ```
 
-Type while the reply streams. The next draft stays in the prompt until you send it.
+Type while the reply streams. Press Enter to queue up to eight follow-ups. Mouse sends them in order after each saved reply.
+Leave a draft in the editor to keep it unsent. During a permission check, Enter denies the command.
+If a turn stops or fails, Mouse stops the queue. Check the prompt and use ↑ to recall any remaining drafts.
 Mouse formats Markdown as it arrives and reveals bursts of text in small groups of words.
 Code stays together when it arrives in one burst. Tables update as rows finish.
 Only one request runs at a time. Completed lines stay in terminal scrollback.
 
 | Key or command | Action |
 | --- | --- |
-| Enter | Send a prompt or choose a menu item |
+| Enter | Send or queue a prompt, or choose a menu item |
+| Ctrl+G | With an empty prompt, take the last queued prompt back for editing |
+| @ | Search project files. Use ↑ or ↓ to choose a file and Tab to insert it. |
 | Alt+Enter | Insert a new line |
 | ↑ / ↓ | Move between lines, then to the start or end of the draft. Press again to browse older or newer prompts. |
 | Esc twice | Interrupt an active turn within 1.5 seconds, keeping the next draft |
@@ -51,6 +55,8 @@ Only one request runs at a time. Completed lines stay in terminal scrollback.
 | /model | Load and search the provider’s model list |
 | /effort | Choose how much reasoning the active model uses |
 | /mode | Change Bash permissions |
+| /copy | Copy the last completed reply as Markdown |
+| /clear | Clear the visible terminal and keep the conversation |
 | /new | Start fresh without deleting saved sessions |
 | /resume | Load the latest session for this folder and provider |
 | /compact | Replace active history with a summary from the selected model |
@@ -61,6 +67,19 @@ From an empty prompt, ↑ recalls the last submission. Move past the newest prom
 Mouse keeps up to 100 prompts in memory, skipping consecutive duplicates. Menus and masked keys stay out of prompt history.
 `/resume` restores user prompts from the loaded conversation. Starting a new session or switching providers clears the list.
 
+## File mentions
+
+Type `Explain @main.go` or `Compare @main.go with @"old copy.go"`. Use `@@name` to avoid attaching a file.
+Paths start in the folder where you opened Mouse. The picker scans up to 12,000 entries. You can type an exact path directly.
+
+Mouse snapshots files when you send or queue a prompt. The selected provider receives the contents for that turn.
+The saved prompt keeps the paths. Replies and command output can still contain file contents.
+
+- Use up to eight UTF-8 text files, 64 KiB each and 96 KiB combined.
+- Mouse skips hidden paths, symlinks, Git-ignored files, common build folders and some common secret filenames.
+- Check the files before sending. Mouse cannot detect all secrets.
+- If any file fails validation, Mouse keeps your draft and sends nothing.
+
 ## Reasoning effort
 
 Type `/effort`, or press → on a model marked **→ effort** in the model picker.
@@ -68,7 +87,7 @@ Use ↑ and ↓ to choose a level. Enter saves your choice. Esc goes back withou
 
 Mouse shows the levels the provider lists for that model. **Default** sends no override.
 Higher settings can take longer and use more tokens. The footer shows your choice.
-Mouse remembers it across restarts and resets it when you switch models or providers.
+Mouse remembers a separate choice for each provider and model across restarts. Choose **Default** to forget that choice.
 
 ## Markdown
 
@@ -93,6 +112,10 @@ The dot blinks while Mouse works and stays still when you need to answer.
 `↑` counts input tokens and `↓` counts output tokens. A `~` marks estimates based on four bytes per token.
 Estimates start with the prompt and update as text and tool results arrive.
 Provider totals can include history, instructions and reasoning, so they can differ from estimates.
+
+The footer estimates how much of the model’s context window the conversation uses. It changes color at 80%.
+Mouse uses the latest request’s token counts and estimates new text as it streams.
+If the limit is unknown, the footer shows an estimated token count instead. Select the model again with `/model` to refresh its limit.
 
 Mouse retries temporary HTTP errors and timeouts up to twice before a stream opens.
 It waits one second, then two seconds. It honors longer provider delays up to 30 seconds and stops if asked to wait longer.
