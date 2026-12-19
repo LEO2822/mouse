@@ -167,13 +167,11 @@ func (r *relay) exchange(ctx context.Context, raw []byte) ([]byte, error) {
 	if bytes.Contains(data, []byte(key)) {
 		return nil, errors.New("unexpected credential in response")
 	}
-	if err := r.account(data); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return r.clientStream(data)
 }
 
-func (r *relay) account(data []byte) error {
+func (r *relay) clientStream(data []byte) ([]byte, error) {
+	var stream bytes.Buffer
 	var complete bool
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		payload, ok := bytes.CutPrefix(line, []byte("data:"))
@@ -185,6 +183,7 @@ func (r *relay) account(data []byte) error {
 			Error    any
 			Response struct {
 				Model, Status string
+				Output        []json.RawMessage
 				Reasoning     struct{ Effort string }
 				Usage         struct {
 					Input  int `json:"input_tokens"`
@@ -193,35 +192,42 @@ func (r *relay) account(data []byte) error {
 			}
 		}
 		if json.Unmarshal(payload, &event) != nil || complete || event.Error != nil {
-			return errors.New("invalid plan stream")
+			return nil, errors.New("invalid plan stream")
 		}
 		switch event.Type {
 		case "error", "response.failed", "response.incomplete":
-			return errors.New("plan request failed, check model access and usage limits")
+			return nil, errors.New("plan request failed, check model access and usage limits")
 		case "response.completed":
 			answer := event.Response
 			if answer.Model == "" || answer.Model != r.model {
-				return errors.New("service did not confirm the requested model")
+				return nil, errors.New("service did not confirm the requested model")
 			}
 			if (answer.Status != "" && answer.Status != "completed") || (answer.Reasoning.Effort != "" && answer.Reasoning.Effort != "medium") {
-				return errors.New("unexpected plan response")
+				return nil, errors.New("unexpected plan response")
 			}
 			in, out := answer.Usage.Input, answer.Usage.Output
 			if in <= 0 || out <= 0 {
-				return errors.New("missing provider token usage")
+				return nil, errors.New("missing provider token usage")
 			}
 			r.ServedModel = answer.Model
 			r.Reported++
 			r.Input += in
 			r.Output += out
 			if out > replyCap || r.Input+r.Output > tokenCap {
-				return errBudget
+				return nil, errBudget
+			}
+			if !validOutput(answer.Output) {
+				return nil, errors.New("unsupported model output")
 			}
 			complete = true
 		}
+		if err := writeEvent(&stream, event.Type, payload); err != nil {
+			return nil, err
+		}
 	}
+
 	if !complete {
-		return errors.New("missing completed plan response")
+		return nil, errors.New("missing completed plan response")
 	}
-	return nil
+	return stream.Bytes(), nil
 }
