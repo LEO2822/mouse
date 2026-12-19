@@ -52,6 +52,10 @@ func (d *demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 				}
 			case last.Role == "tool":
 				chunks = []string{"The command ", "returned ", "a result."}
+			case last.Content == "Keep it short":
+				chunks = []string{"I’ll keep it short."}
+			case last.Content == "Run the checks next":
+				chunks = []string{"Starting the queued task."}
 			case last.Content == "tool":
 				fmt.Fprintln(writer, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"test","function":{"name":"bash","arguments":"{\"command\":\"sleep 2\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":45,"completion_tokens":13}}`)
 				return
