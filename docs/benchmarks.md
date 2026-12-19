@@ -23,3 +23,23 @@ The memory column measures resident memory (RAM in use) 250 ms after setup appea
 
 All 33 measured launches reached the setup screen. The apps perform different setup work.
 Terminal responses affect these timings. This test excludes sign-in, model requests, and memory use during a conversation.
+
+## Bash reads on macOS
+
+All 45 timed runs matched independent Go calculations. Times are medians in milliseconds across five runs per cell, after one warmup.
+
+| Task | Serial | Same calls in parallel | Four grouped reads in parallel |
+| --- | ---: | ---: | ---: |
+| Scan 4,096 Go files | 1,924.85 | 713.49 | 548.75 |
+| Filter 1.2 million log rows | 1,524.74 | 438.87 | 407.15 |
+| Aggregate 48,000 nested JSON records | 274.51 | 76.06 | 36.90 |
+
+The test used Mouse's command scheduler in Auto mode on a 14-core M4 Max with 36 GiB of RAM.
+It rotated the order of the three variants each round. Time includes the macOS sandbox, command execution and result collection.
+It excludes model calls and terminal rendering.
+
+The file scan counted lines starting with `func ` or `func Test` and lines containing TODO in 16 groups of 256 Go files.
+The other tasks used 12 groups each. One filtered slow HTTP 503 responses. The other summed timings for selected failed jobs.
+
+The middle column changes only the scheduling hint. The last column also combines paths into four commands.
+The model decides how to group paths in actual sessions. Mouse never joins arbitrary command strings.
