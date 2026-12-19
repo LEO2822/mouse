@@ -99,6 +99,9 @@ elif agent == "claude":
 else:
     sys.exit("unknown harness")
 
+print(json.dumps({"Ready": True}), flush=True)
+if json.loads(sys.stdin.readline()) is not True:
+    sys.exit("missing start signal")
 with tempfile.TemporaryFile() as log:
     proc = subprocess.run(
         ["/opt/bench/" + agent, *args],
@@ -109,7 +112,6 @@ with tempfile.TemporaryFile() as log:
     )
     log.seek(0)
     diagnostic = log.read(2500).decode(errors="replace")
-server.shutdown()
 source = b""
 try:
     fd = os.open("solution.py", os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)

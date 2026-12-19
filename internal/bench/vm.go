@@ -22,7 +22,7 @@ var gradeScript string
 func virtualMachine(ctx context.Context, script string, extra ...string) (*exec.Cmd, func() error) {
 	name := "mouse-" + strings.ToLower(rand.Text())
 	args := []string{"run", "--rm", "--name", name, "--progress", "none", "--network", "none", "--no-dns",
-		"--cpus", "4", "--memory", "4G", "--read-only", "--tmpfs", "/tmp", "--user", "1000:1000", "--cap-drop", "ALL", "-i"}
+		"--cpus", "4", "--memory", "4G", "--read-only", "--tmpfs", "/tmp:size=256m", "--user", "1000:1000", "--cap-drop", "ALL", "-i"}
 	args = append(args, extra...)
 	args = append(args, image, "python3", "-I", "-B", "-c", script)
 	cmd := exec.CommandContext(ctx, "container", args...)
