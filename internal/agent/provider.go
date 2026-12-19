@@ -56,8 +56,11 @@ func function() object {
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// The offline benchmark build points this at the guest's loopback relay.
+var routerBase = "https://openrouter.ai/api/v1"
+
 func (p Provider) request(ctx context.Context, path, key string, body object) (io.ReadCloser, error) {
-	base := "https://openrouter.ai/api/v1"
+	base := routerBase
 	if p.Name == auth.Chat {
 		base = "https://api.openai.com/v1"
 	}
