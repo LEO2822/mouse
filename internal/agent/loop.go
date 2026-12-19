@@ -1,10 +1,18 @@
 package agent
 
 import (
+	"cmp"
 	"context"
-	"errors"
+	"fmt"
 	"time"
 )
+
+const (
+	DefaultSteps    = 16
+	DefaultCommands = 32
+)
+
+type Limits struct{ Steps, Commands int }
 
 type Event struct {
 	Delta, Command, Result string
@@ -26,7 +34,8 @@ type Turn struct {
 }
 
 func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []Message, inbox <-chan FollowUp, send func(Event)) (t Turn, err error) {
-	d := directions{inbox: inbox}
+	steps := cmp.Or(p.Limits.Steps, DefaultSteps)
+	d := directions{inbox: inbox, maxCommands: p.Limits.Commands}
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
 		cancel()
@@ -35,7 +44,7 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		}
 	}()
 	t = Turn{Messages: []Message{{Role: "user", Text: prompt}}}
-	for step := 0; step < 16; step++ {
+	for step := 0; step < steps; step++ {
 		if ctx.Err() != nil {
 			return t, ctx.Err()
 		}
@@ -69,5 +78,5 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 			return t, err
 		}
 	}
-	return t, errors.New("stopped after 16 model requests")
+	return t, fmt.Errorf("model request limit reached (%d)", steps)
 }

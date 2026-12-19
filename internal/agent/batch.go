@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 
 const (
 	maxParallel = 4
-	maxCommands = 32
 	skipped     = "Skipped after user correction."
 )
 
@@ -35,6 +35,7 @@ func (d *directions) commands(ctx context.Context, dir, mode string, calls []Cal
 	if err != nil {
 		return err
 	}
+	maxCommands := cmp.Or(d.maxCommands, DefaultCommands)
 	isolated := mode == Auto && isolation()
 	review := !isolated && mode != Full
 	for i := 0; i < len(calls); {
