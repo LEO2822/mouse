@@ -2,6 +2,8 @@
 
 A terminal coding assistant written in Go. Bash is its only tool.
 
+See the [local harness benchmark](docs/harness-benchmark.md) for isolated comparisons and offline checks.
+
 ## Start
 
 From the Mouse folder on macOS, run `./mouse`. To build from source, use Go 1.27.5 or newer.
