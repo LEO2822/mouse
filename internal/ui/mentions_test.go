@@ -25,12 +25,12 @@ func TestMentionSubmission(t *testing.T) {
 	}
 	write("main.go", "first version")
 	m.prompt.SetValue(prompt)
-	m.enqueue()
+	m.followUp(false)
 	if m.notice == "" || len(m.queue) != 0 || m.prompt.Value() != prompt {
 		t.Fatal("lost draft on missing file")
 	}
 	write("a file", "notes")
-	m.enqueue()
+	m.followUp(false)
 	write("main.go", "edited")
 	draft := m.queue[0]
 	if !strings.Contains(draft.files, "first version") || !strings.Contains(draft.files, "notes") || strings.Contains(m.View().Content, "first version") {

@@ -66,7 +66,7 @@ func TestNavigation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m.turn = &active{start: time.Now(), cancel: cancel}
+	m.turn = &active{inbox: make(chan agent.FollowUp, 1), start: time.Now(), cancel: cancel}
 	m.Update(agent.Event{Delta: "streaming"})
 	typeText("my next prompt")
 	key(tea.KeyEnter)
