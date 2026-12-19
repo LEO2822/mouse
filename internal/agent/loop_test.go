@@ -2,12 +2,50 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"mouse/internal/auth"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestParallelRoundTrip(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "example")
+	requests := 0
+	mock(t, func(r *http.Request) string {
+		requests++
+		var body struct {
+			Messages []struct {
+				ID      string `json:"tool_call_id"`
+				Content string
+			}
+			Tools json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if requests == 1 {
+			if !strings.Contains(string(body.Tools), `"independent_read"`) {
+				t.Fatal("missing scheduling hint")
+			}
+			return `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"echo one\",\"independent_read\":true}"}},{"index":1,"id":"b","function":{"name":"bash","arguments":"{\"command\":\"exit 6\",\"independent_read\":true}"}}]},"finish_reason":"tool_calls"}]}`
+		}
+		m := body.Messages
+		if len(m) != 5 || m[3].ID != "a" || m[3].Content != "exit 0\none\n" ||
+			m[4].ID != "b" || m[4].Content != "exit status 6\n" {
+			t.Fatal("unexpected tool responses", m)
+		}
+		return `data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`
+	})
+	parallel := false
+	turn, err := (Provider{Name: auth.Router}).Run(t.Context(), t.TempDir(), Full, "test", nil, nil, func(e Event) {
+		parallel = parallel || e.Remaining == 2
+	})
+	if err != nil || !parallel || requests != 2 || turn.Runs != 2 {
+		t.Fatal(err, parallel, requests, turn)
+	}
+}
 
 func TestAgentRoundTrip(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "example")

@@ -39,7 +39,17 @@ type Usage struct{ In, Out int }
 var instructions string
 
 func function() object {
-	return object{"name": "bash", "description": "Execute a Bash command in the working directory", "strict": true, "parameters": object{"type": "object", "properties": object{"command": object{"type": "string"}}, "required": []string{"command"}, "additionalProperties": false}}
+	return object{
+		"name": "bash", "description": "Execute a Bash command in the working directory", "strict": true,
+		"parameters": object{
+			"type": "object",
+			"properties": object{
+				"command":          object{"type": "string"},
+				"independent_read": object{"type": "boolean", "description": "True only for read-only checks that can run concurrently with other reads. False for writes, dependencies or uncertainty."},
+			},
+			"required": []string{"command", "independent_read"}, "additionalProperties": false,
+		},
+	}
 }
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
