@@ -87,11 +87,13 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	return buf.Buffer.String(), err
 }
 
-func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
+func (d *directions) bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string, bool) {
 	ask := func() bool {
 		answer := make(chan bool, 1)
 		send(Event{Command: cmd, Approval: answer})
 		select {
+		case d.next = <-d.inbox:
+			return false
 		case ok := <-answer:
 			return ok
 		case <-ctx.Done():
@@ -106,15 +108,21 @@ func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string,
 		return "Stopped", false
 	}
 	send(Event{Command: cmd})
-	out, err := run(ctx, dir, cmd, isolated)
+	out, err := d.execute(ctx, dir, cmd, isolated)
 	if isolated && err != nil && ctx.Err() == nil && (strings.Contains(out, "Operation not permitted") || strings.Contains(out, "Permission denied")) {
 		if !ask() || ctx.Err() != nil {
 			return "Denied outside the read-only sandbox. Do not retry.", false
 		}
 		send(Event{Command: cmd})
-		out, err = run(ctx, dir, cmd, false)
+		out, err = d.execute(ctx, dir, cmd, false)
 		isolated = false
 	}
+	if d.next.Text != "" {
+		return "Running in the background. Do not repeat the command.", true
+	}
+	return commandResult(out, err, isolated), true
+}
+func commandResult(out string, err error, isolated bool) string {
 	status := "exit 0"
 	if err != nil {
 		status = err.Error()
@@ -125,5 +133,5 @@ func bash(ctx context.Context, dir, mode, cmd string, send func(Event)) (string,
 			status = "timed out after 2 minutes"
 		}
 	}
-	return fmt.Sprintf("%s\n%s", status, out), true
+	return fmt.Sprintf("%s\n%s", status, out)
 }
