@@ -68,22 +68,37 @@ func (d *directions) commands(ctx context.Context, dir, mode string, calls []Cal
 			continue
 		}
 
-		send(Event{Command: cmd})
-		j := startJob(ctx, dir, cmd, isolated)
-		result, ran := d.finishJob(ctx, dir, j, send)
-		if ran {
-			t.Runs++
+		// A read hint affects scheduling only. Each process keeps its own
+		// permissions, output, deadline and result ID.
+		limit := min(maxParallel-len(d.jobs), maxCommands-t.Runs, len(calls)-i)
+		batch := make([]job, 0, limit)
+		for _, input := range inputs[i : i+limit] {
+			if len(batch) > 0 && (!input.IndependentRead || d.pending() || ctx.Err() != nil) {
+				break
+			}
+			send(Event{Command: input.Command, Remaining: len(batch) + 1})
+			batch = append(batch, startJob(ctx, dir, input.Command, isolated))
+			if review || !input.IndependentRead {
+				break
+			}
 		}
-		background := ran && d.next.Text != ""
-		if background {
-			d.jobs[len(d.jobs)-1].index = len(t.Messages)
+		// Only this goroutine touches steering, approval prompts and history.
+		for k, j := range batch {
+			result, ran := d.finishJob(ctx, dir, j, send)
+			if ran {
+				t.Runs++
+			}
+			background := ran && d.next.Text != ""
+			if background {
+				d.jobs[len(d.jobs)-1].index = len(t.Messages)
+			}
+			if !ran && d.next.Text != "" {
+				result = skipped
+			}
+			send(Event{Command: j.command, Result: result, Ran: ran, Background: background, Remaining: len(batch) - k - 1})
+			t.Messages = append(t.Messages, Message{Role: "tool", ResultID: calls[i].ID, Text: result})
+			i++
 		}
-		if !ran && d.next.Text != "" {
-			result = skipped
-		}
-		send(Event{Command: j.command, Result: result, Ran: ran, Background: background})
-		t.Messages = append(t.Messages, Message{Role: "tool", ResultID: calls[i].ID, Text: result})
-		i++
 	}
 	return ctx.Err()
 }
