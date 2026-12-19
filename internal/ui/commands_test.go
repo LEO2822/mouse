@@ -2,11 +2,19 @@ package ui
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"mouse/internal/agent"
 )
+
+type clearTest struct {
+	*App
+	cmd tea.Cmd
+}
+
+func (c clearTest) Init() tea.Cmd { return tea.Sequence(c.cmd, tea.Quit) }
 
 func TestClearKeepsHistory(t *testing.T) {
 	m, err := New(t.TempDir(), "project")
@@ -20,8 +28,13 @@ func TestClearKeepsHistory(t *testing.T) {
 	}
 	m.Update(tea.PasteMsg{Content: "/clear"})
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd == nil || cmd() != tea.ClearScreen() || len(m.prompts.items) != 1 || len(m.history.Messages()) != 1 || m.prompt.Value() != "" {
+	if cmd == nil || len(m.prompts.items) != 1 || len(m.history.Messages()) != 1 || m.prompt.Value() != "" {
 		t.Fatal("clear must only change the visible screen")
+	}
+	var output strings.Builder
+	p := tea.NewProgram(clearTest{m, cmd}, tea.WithInput(nil), tea.WithOutput(&output))
+	if _, err = p.Run(); err != nil || !strings.Contains(output.String(), "\x1b[H\x1b[2J") {
+		t.Fatalf("missing full viewport clear: %q %v", output.String(), err)
 	}
 }
 
