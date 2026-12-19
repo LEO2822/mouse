@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPilotVM(t *testing.T) {
@@ -23,6 +24,11 @@ func TestPilotVM(t *testing.T) {
 					index = 1
 				}
 				data := fake[name][index]
+				if name == "codex" {
+					data = strings.ReplaceAll(data, `"input_tokens":100`, `"input_tokens":101`)
+					data = strings.ReplaceAll(data, `"total_tokens":105`, `"total_tokens":106`)
+				}
+				time.Sleep(35 * time.Millisecond)
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 			}
 		}
@@ -41,8 +47,9 @@ func TestPilotVM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v %.600s", err, log.String())
 	}
-	for _, name := range agents {
-		if scores[name].Passed != 3 || scores[name].Attempts != 3 {
+	for name, tokens := range map[string]int{"mouse": 630, "codex": 636, "claude": 339} {
+		s := scores[name]
+		if s.Passed != 3 || s.Attempts != 3 || s.Tokens != tokens || s.DurationMS-s.ActiveMS < 210 {
 			t.Fatalf("%+v %.800s", scores, log.String())
 		}
 	}

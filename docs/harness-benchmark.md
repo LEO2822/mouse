@@ -26,6 +26,18 @@ They make no paid calls. Repeat the checks without reinstalling anything with th
 MOUSE_VM_TEST=1 go test -count=1 -race -v ./internal/bench
 ```
 
+For a longer offline rehearsal, run the entire schedule with scripted submissions.
+
+```sh
+MOUSE_FULL_REHEARSAL=1 go test -timeout 20m -count=1 -race -v ./internal/bench -run '^TestFullRehearsalVM$'
+```
+
+The first submission in each group deliberately returns zero. The other two use reference solutions.
+The test expects 60 passes and 30 failures in the specified order. These are test fixtures, never model scores.
+The shorter checks also try each solution against a different task and verify distinct token totals for each harness.
+The scripted sequence uses two model requests. It cannot establish how real providers handle longer conversations, reasoning or billing.
+The reference solutions and the grading rules can share mistakes. Review the task definitions before relying on the results.
+
 ## Live comparison
 
 Live runs charge the OpenRouter account. Use a dedicated key with a provider-side spending limit.
