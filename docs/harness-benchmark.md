@@ -46,13 +46,14 @@ The runner uses [ChatGPT plan access](https://developers.openai.com/siwc/token-s
 
 1. In Mouse, use `/provider` to sign in with ChatGPT. Enable plan usage for Mouse if prompted.
 2. Pick a fixed model ID from `/model` that supports medium effort.
-3. Run the pilot first. Replace the example ID with your selection.
+3. Run the pilot first. The controller reads your selected model once and keeps it fixed for every harness.
 
 ```sh
-./dist/mousebench --live --model gpt-6.3-astra
-./dist/mousebench --live --full --model gpt-6.3-astra
+./dist/mousebench --live
+./dist/mousebench --live --full
 ```
 
+To repeat a run after changing your settings, add `--model` with the exact plan model ID from the log.
 The pilot runs only the ledger task. Both commands consume plan usage. The full run allows up to 1,440 model requests.
 Check your account limits and any automatic extra usage settings first.
 
