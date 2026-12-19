@@ -18,7 +18,7 @@ func queueApp(t *testing.T) *App {
 	}
 	m.popup = menu{}
 	m.Provider = "test"
-	m.turn = &active{start: time.Now(), cancel: func() {}}
+	m.turn = &active{inbox: make(chan agent.FollowUp, 1), start: time.Now(), cancel: func() {}}
 	return m
 }
 
@@ -26,7 +26,7 @@ func TestQueueOrder(t *testing.T) {
 	m := queueApp(t)
 	enqueue := func(text string) {
 		m.Update(tea.PasteMsg{Content: text})
-		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	}
 	enqueue("one")
 	enqueue("second")
@@ -54,7 +54,7 @@ func TestQueueOrder(t *testing.T) {
 func TestQueueFailureAndApproval(t *testing.T) {
 	m := queueApp(t)
 	m.prompt.SetValue("/new")
-	m.enqueue()
+	m.followUp(false)
 	if len(m.queue) != 0 || m.prompt.Value() != "/new" {
 		t.Fatal("queued command")
 	}
@@ -65,9 +65,9 @@ func TestQueueFailureAndApproval(t *testing.T) {
 	if <-ch || len(m.queue) != 0 {
 		t.Fatal("approval conflicted with queue")
 	}
-	m.enqueue()
+	m.followUp(false)
 	m.prompt.SetValue("second")
-	m.enqueue()
+	m.followUp(false)
 	m.Update(finished{err: errors.New("failure")})
 	if m.turn != nil || m.prompt.Value() != "first" || len(m.queue) > 0 || m.prompts.items[0] != "second" {
 		t.Fatal("did not recover queue")

@@ -61,9 +61,7 @@ func (m *App) View() tea.View {
 	if m.turn != nil {
 		queue := m.queueLine()
 		height := m.height - strings.Count(picker, "\n") - strings.Count(drafts, "\n")
-		if queue != "" {
-			height--
-		}
+		height -= strings.Count(queue, "\n")
 		above = m.turn.display(m.width, height) + "\n" + queue
 	}
 	above += drafts
@@ -171,6 +169,9 @@ func (m *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.turn.tick()
 		}
 	case agent.Event:
+		if v.Steered != "" && !m.turn.stopping {
+			m.prompts.add(v.Steered)
+		}
 		if v.Approval != nil {
 			m.stash.open = false
 		}
@@ -251,8 +252,19 @@ func (m *App) key(k tea.KeyPressMsg) tea.Cmd {
 			m.editQueued()
 			return nil
 		}
-		if key == "enter" {
-			m.enqueue()
+		if key == "up" && t.steering != nil && m.prompt.Value() == "" {
+			select {
+			case <-t.inbox:
+				m.prompt.SetValue(t.steering.text)
+				t.steering = nil
+				m.prompts.reset()
+				m.notice = ""
+			default:
+			}
+			return nil
+		}
+		if key == "enter" || key == "ctrl+t" {
+			m.followUp(key == "enter")
 			return nil
 		}
 	}
