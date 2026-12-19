@@ -56,13 +56,16 @@ func function() object {
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// The offline benchmark build points this at the guest's loopback relay.
-var routerBase = "https://openrouter.ai/api/v1"
+// Only the isolated Linux benchmark executable sets this at link time.
+var benchmarkGuest string
 
 func (p Provider) request(ctx context.Context, path, key string, body object) (io.ReadCloser, error) {
-	base := routerBase
+	base := "https://openrouter.ai/api/v1"
 	if p.Name == auth.Chat {
 		base = "https://api.openai.com/v1"
+	}
+	if benchmarkGuest == "1" {
+		base, key = "http://127.0.0.1:8123/v1", "offline"
 	}
 	method := "GET"
 	var reader io.Reader

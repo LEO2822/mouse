@@ -41,7 +41,7 @@ The reference solutions and the grading rules can share mistakes. Review the tas
 ## Live comparison
 
 Live runs charge the OpenRouter account. Use a dedicated key with a provider-side spending limit.
-Set `OPENROUTER_API_KEY` in the host environment. Select one fixed model that supports tools, medium effort and all three request formats.
+Set `OPENROUTER_API_KEY` in the host environment. Select one fixed model that supports tools, medium effort and both request formats.
 
 Run a three-attempt pilot first. Use the same model ID for the full run. The example model is illustrative.
 
@@ -51,7 +51,7 @@ Run a three-attempt pilot first. Use the same model ID for the full run. The exa
 ```
 
 A pilot runs only the ledger task. Check the logs for protocol errors before paying for a full run.
-The runner sends separate requests using Chat Completions, Responses and Messages. Provider support for the same settings can vary.
+The runner sends requests using Responses and Messages. Provider support for the same settings can vary.
 Avoid drawing conclusions if any harness cannot use the model correctly.
 
 ## What stays private

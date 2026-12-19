@@ -69,10 +69,6 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 		dst["output_config"] = map[string]string{"effort": "medium"}
 		dst["max_tokens"] = 4096
 		dst["stream"] = src["stream"] == true
-	case "/v1/chat/completions":
-		dst["reasoning"] = map[string]string{"effort": "medium"}
-		dst["max_tokens"] = 4096
-		dst["stream_options"] = map[string]bool{"include_usage": true}
 	default:
 		return nil, errors.New("unknown protocol")
 	}
@@ -86,6 +82,19 @@ func (r *relay) payload(raw []byte) ([]byte, error) {
 			switch tool["type"] {
 			case "function", "custom":
 				safe = append(safe, tool)
+			case "namespace":
+				children, _ := tool["tools"].([]any)
+				var local []any
+				for _, child := range children {
+					item, _ := child.(map[string]any)
+					if item["type"] == "function" || item["type"] == "custom" {
+						local = append(local, item)
+					}
+				}
+				if len(local) > 0 && r.path == "/v1/responses" {
+					tool["tools"] = local
+					safe = append(safe, tool)
+				}
 			case nil:
 				if r.path == "/v1/messages" && tool["input_schema"] != nil {
 					safe = append(safe, tool)

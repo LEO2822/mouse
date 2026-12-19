@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -13,10 +14,12 @@ import (
 
 var fake = map[string][]string{
 	"mouse": {
-		`data: {"usage":{"prompt_tokens":100,"completion_tokens":5},"choices":[{"delta":{"tool_calls":[{"index":0,"id":"id","function":{"name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\"}"}}]},"finish_reason":"tool_calls"}]}
+		`data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5},"output":[{"type":"function_call","call_id":"call_a","namespace":"local","name":"bash","arguments":"{\"command\":\"echo 'def solve(xs): return sum(xs)' > solution.py\",\"independent_read\":false}"}]}}
 
 `,
-		`data: {"usage":{"prompt_tokens":100,"completion_tokens":5},"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}
+		`data: {"type":"response.output_text.delta","delta":"done"}
+
+data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5},"output":[]}}
 
 `},
 	"codex": {
@@ -78,6 +81,17 @@ data: {"type":"message_stop"}
 `},
 }
 
+func identifies(name string, body []byte) bool {
+	switch name {
+	case "mouse":
+		return bytes.Contains(body, []byte(`"name":"bash"`))
+	case "codex":
+		return bytes.Contains(body, []byte(`"name":"exec_command"`))
+	default:
+		return bytes.Contains(body, []byte(`"name":"Bash"`))
+	}
+}
+
 func TestGuestVM(t *testing.T) {
 	if os.Getenv("MOUSE_VM_TEST") != "1" {
 		t.Skip("needs Apple Container and Linux binaries")
@@ -89,6 +103,10 @@ func TestGuestVM(t *testing.T) {
 			defer cancel()
 			r := relay{key: "test-only-key", model: "openai/gpt-5.2"}
 			r.client = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+				body, _ := io.ReadAll(req.Body)
+				if !identifies(name, body) {
+					t.Error("missing local tools")
+				}
 				data := fake[name][min(1, r.Requests-1)]
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
 			})}
