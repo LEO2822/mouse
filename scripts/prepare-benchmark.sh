@@ -27,6 +27,6 @@ SUMS
 
 mkdir -p dist/bench
 install -m 755 "$tmp/codex" "$tmp/claude" dist/bench/
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X mouse/internal/agent.routerBase=http://127.0.0.1:8123/v1" -o dist/bench/mouse .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X mouse/internal/agent.benchmarkGuest=1" -o dist/bench/mouse .
 go build -trimpath -o dist/mousebench ./cmd/mousebench
 MOUSE_VM_TEST=1 go test -count=1 -race -v ./internal/bench
