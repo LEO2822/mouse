@@ -35,13 +35,13 @@ func TestBash(t *testing.T) {
 	if !ran || strings.Contains(out, "fake") || !strings.HasPrefix(out, "exit status 4") {
 		t.Fatal(out)
 	}
-	raw, err := run(ctx, d, "printf '%40000s' x", false)
+	raw, err := run(ctx, d, "printf '%40000s' x", false, "")
 	if text := raw.String(); err != nil || len(text) > maxOutput+100 || !strings.Contains(text, "clipped") {
 		t.Fatal(len(text), err)
 	}
 	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	if _, e := run(short, d, "sleep 10 & wait", false); e != context.DeadlineExceeded {
+	if _, e := run(short, d, "sleep 10 & wait", false, ""); e != context.DeadlineExceeded {
 		t.Fatal(e)
 	}
 }
@@ -68,7 +68,7 @@ func TestOutputKeepsLateErrors(t *testing.T) {
 }
 
 func TestBashReportsPipelineFailure(t *testing.T) {
-	out, err := run(t.Context(), t.TempDir(), "(printf '%70000s' x; echo failure; exit 7) | cat", false)
+	out, err := run(t.Context(), t.TempDir(), "(printf '%70000s' x; echo failure; exit 7) | cat", false, "")
 	if text := out.String(); err == nil || err.Error() != "exit status 7" || !strings.HasSuffix(text, "failure\n") {
 		t.Fatalf("missing last error, length %d, status %v", len(text), err)
 	}
@@ -89,15 +89,26 @@ func TestIsolation(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	out, e := run(ctx, d, "cat inside", true)
+	out, e := run(ctx, d, "cat inside", true, "")
 	if strings.Contains(out.String(), "sandbox_apply: Operation not permitted") {
 		t.Skip("nested sandbox")
 	}
 	if e != nil || out.String() != "test" {
 		t.Fatal(e, out.String())
 	}
-	for _, cmd := range []string{"echo write > inside", "cat ../outside", "touch new"} {
-		if _, err := run(ctx, d, cmd, true); err == nil {
+	t.Setenv("TMPDIR", root)
+	var logs commandLogs
+	name, err := logs.save([]byte("saved"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := `"$MOUSE_LOG_DIR/` + name + `"`
+	out, e = run(ctx, d, "cat "+path, true, logs.dir)
+	if e != nil || out.String() != "saved" {
+		t.Fatal(e, out.String())
+	}
+	for _, cmd := range []string{"echo write > inside", "cat ../outside", "touch new", "echo write > " + path} {
+		if _, err := run(ctx, d, cmd, true, logs.dir); err == nil {
 			t.Fatal("sandbox allowed", cmd)
 		}
 	}
