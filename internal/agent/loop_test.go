@@ -49,6 +49,7 @@ func TestParallelRoundTrip(t *testing.T) {
 
 func TestAgentRoundTrip(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "example")
+	t.Run("cancel removes saved logs", testTurnRemovesLogs)
 	for _, allow := range []bool{true, false} {
 		n := 0
 		mock(t, func(r *http.Request) string {

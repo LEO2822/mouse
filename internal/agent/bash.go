@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,7 +24,8 @@ const (
 (deny default)
 (import "system.sb")
 (allow process-exec process-fork sysctl-read file-read-metadata)
-(allow file-read* (subpath "/bin") (subpath "/usr/bin") (literal "/dev/null") (subpath (param "ROOT")))`
+(allow file-read* (subpath "/bin") (subpath "/usr/bin") (literal "/dev/null")
+    (subpath (param "ROOT")) (subpath (param "LOGS")))`
 )
 
 type output struct {
@@ -39,11 +41,11 @@ const (
 func (o *output) Write(p []byte) (int, error) {
 	n := len(p)
 	o.size += n
-	keep := min(n, maxOutput-len(o.data))
+	keep := min(n, maxLog-len(o.data))
 	o.data = append(o.data, p[:keep]...)
 	if rest := p[keep:]; len(rest) > 0 {
 		// Reuse the end of the full buffer for late diagnostics.
-		tail := o.data[maxOutput-outputTail:]
+		tail := o.data[maxLog-outputTail:]
 		if len(rest) >= len(tail) {
 			copy(tail, rest[len(rest)-len(tail):])
 		} else {
@@ -59,7 +61,7 @@ func (o *output) String() string {
 		return string(o.data)
 	}
 	return fmt.Sprintf("%s\n[output clipped: %d bytes omitted. Narrow the command for details.]\n%s",
-		o.data[:outputHead], o.size-outputHead-outputTail, o.data[maxOutput-outputTail:])
+		o.data[:outputHead], o.size-outputHead-outputTail, o.data[len(o.data)-outputTail:])
 }
 
 func isolation() bool {
@@ -70,7 +72,7 @@ func isolation() bool {
 	return err == nil
 }
 
-func run(ctx context.Context, dir, command string, isolated bool) (output, error) {
+func run(ctx context.Context, dir, command string, isolated bool, logDir string) (output, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	args := []string{"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command}
@@ -79,7 +81,7 @@ func run(ctx context.Context, dir, command string, isolated bool) (output, error
 		if err != nil {
 			return output{}, err
 		}
-		args = append([]string{sandbox, "-p", readOnly, "-D", "ROOT=" + root}, args...)
+		args = append([]string{sandbox, "-p", readOnly, "-D", "ROOT=" + root, "-D", "LOGS=" + cmp.Or(logDir, root)}, args...)
 	}
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = dir
@@ -87,10 +89,16 @@ func run(ctx context.Context, dir, command string, isolated bool) (output, error
 	if !isolated {
 		cmd.Env = nil
 		for _, pair := range os.Environ() {
+			if strings.HasPrefix(pair, "MOUSE_LOG_DIR=") {
+				continue
+			}
 			if !strings.HasPrefix(pair, "OPENROUTER_API_KEY=") && !strings.HasPrefix(pair, "OPENAI_API_KEY=") {
 				cmd.Env = append(cmd.Env, pair)
 			}
 		}
+	}
+	if logDir != "" {
+		cmd.Env = append(cmd.Env, "MOUSE_LOG_DIR="+logDir)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -127,13 +135,13 @@ func (d *directions) finishJob(ctx context.Context, dir string, j job, send func
 		}
 		denied := j.isolated && r.err != nil && r.permissionDenied()
 		if !denied || ctx.Err() != nil {
-			return r.result(j.isolated), true
+			return r.result(j.isolated, &d.logs), true
 		}
 		if !d.ask(ctx, j.command, send) {
 			return "Denied outside the read-only sandbox. Do not retry.", false
 		}
 		send(Event{Command: j.command})
-		j = startJob(ctx, dir, j.command, false)
+		j = startJob(ctx, dir, j.command, false, d.logs.dir)
 	}
 	d.jobs = append(d.jobs, j)
 	return "Running in the background. Do not repeat the command.", true
@@ -144,7 +152,7 @@ func (o *output) permissionDenied() bool {
 	return strings.Contains(text, "Operation not permitted") || strings.Contains(text, "Permission denied")
 }
 
-func (r commandOutput) result(isolated bool) string {
+func (r commandOutput) result(isolated bool, logs *commandLogs) string {
 	status := "exit 0"
 	if err := r.err; err != nil {
 		status = err.Error()
@@ -155,5 +163,5 @@ func (r commandOutput) result(isolated bool) string {
 			status = "timed out after 2 minutes"
 		}
 	}
-	return fmt.Sprintf("%s\n%s", status, r.String())
+	return fmt.Sprintf("%s\n%s", status, logs.preview(&r.output))
 }

@@ -16,10 +16,10 @@ type job struct {
 
 // Only an already authorized invocation may continue in the background.
 // Any retry outside the sandbox still needs a foreground permission check.
-func startJob(ctx context.Context, dir, cmd string, isolated bool) job {
+func startJob(ctx context.Context, dir, cmd string, isolated bool, logDir string) job {
 	done := make(chan commandOutput, 1)
 	go func() {
-		out, err := run(ctx, dir, cmd, isolated)
+		out, err := run(ctx, dir, cmd, isolated, logDir)
 		done <- commandOutput{out, err}
 	}()
 	return job{command: cmd, isolated: isolated, done: done}
@@ -44,7 +44,7 @@ func (d *directions) collect(t *Turn, send func(Event), wait bool) {
 				return
 			}
 		}
-		text := r.result(j.isolated)
+		text := r.result(j.isolated, &d.logs)
 		t.Messages[j.index].Text = text
 		t.ContextTokens = 0
 		send(Event{Settled: j.command, Result: text, Ran: true})
