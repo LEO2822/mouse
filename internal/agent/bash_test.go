@@ -35,9 +35,9 @@ func TestBash(t *testing.T) {
 	if !ran || strings.Contains(out, "fake") || !strings.HasPrefix(out, "exit status 4") {
 		t.Fatal(out)
 	}
-	out, err := run(ctx, d, "printf '%40000s' x", false)
-	if err != nil || len(out) > maxOutput+100 || !strings.Contains(out, "clipped") {
-		t.Fatal(len(out), err)
+	raw, err := run(ctx, d, "printf '%40000s' x", false)
+	if text := raw.String(); err != nil || len(text) > maxOutput+100 || !strings.Contains(text, "clipped") {
+		t.Fatal(len(text), err)
 	}
 	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
@@ -69,8 +69,8 @@ func TestOutputKeepsLateErrors(t *testing.T) {
 
 func TestBashReportsPipelineFailure(t *testing.T) {
 	out, err := run(t.Context(), t.TempDir(), "(printf '%70000s' x; echo failure; exit 7) | cat", false)
-	if err == nil || err.Error() != "exit status 7" || !strings.HasSuffix(out, "failure\n") {
-		t.Fatalf("missing last error, length %d, status %v", len(out), err)
+	if text := out.String(); err == nil || err.Error() != "exit status 7" || !strings.HasSuffix(text, "failure\n") {
+		t.Fatalf("missing last error, length %d, status %v", len(text), err)
 	}
 }
 
@@ -90,11 +90,11 @@ func TestIsolation(t *testing.T) {
 	}
 	ctx := context.Background()
 	out, e := run(ctx, d, "cat inside", true)
-	if strings.Contains(out, "sandbox_apply: Operation not permitted") {
+	if strings.Contains(out.String(), "sandbox_apply: Operation not permitted") {
 		t.Skip("nested sandbox")
 	}
-	if e != nil || out != "test" {
-		t.Fatal(e, out)
+	if e != nil || out.String() != "test" {
+		t.Fatal(e, out.String())
 	}
 	for _, cmd := range []string{"echo write > inside", "cat ../outside", "touch new"} {
 		if _, err := run(ctx, d, cmd, true); err == nil {

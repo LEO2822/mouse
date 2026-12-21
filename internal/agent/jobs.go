@@ -3,8 +3,8 @@ package agent
 import "context"
 
 type commandOutput struct {
-	text string
-	err  error
+	output
+	err error
 }
 
 type job struct {
@@ -44,7 +44,7 @@ func (d *directions) collect(t *Turn, send func(Event), wait bool) {
 				return
 			}
 		}
-		text := commandResult(r.text, r.err, j.isolated)
+		text := r.result(j.isolated)
 		t.Messages[j.index].Text = text
 		t.ContextTokens = 0
 		send(Event{Settled: j.command, Result: text, Ran: true})

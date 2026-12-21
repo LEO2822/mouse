@@ -70,14 +70,14 @@ func isolation() bool {
 	return err == nil
 }
 
-func run(ctx context.Context, dir, command string, isolated bool) (string, error) {
+func run(ctx context.Context, dir, command string, isolated bool) (output, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	args := []string{"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command}
 	if isolated {
 		root, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return "", err
+			return output{}, err
 		}
 		args = append([]string{sandbox, "-p", readOnly, "-D", "ROOT=" + root}, args...)
 	}
@@ -99,9 +99,9 @@ func run(ctx context.Context, dir, command string, isolated bool) (string, error
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return output{}, ctx.Err()
 	}
-	return buf.String(), err
+	return buf, err
 }
 
 func (d *directions) ask(ctx context.Context, cmd string, send func(Event)) bool {
@@ -125,10 +125,9 @@ func (d *directions) finishJob(ctx context.Context, dir string, j job, send func
 		case d.next = <-d.inbox:
 			continue
 		}
-		denied := j.isolated && r.err != nil &&
-			(strings.Contains(r.text, "Operation not permitted") || strings.Contains(r.text, "Permission denied"))
+		denied := j.isolated && r.err != nil && r.permissionDenied()
 		if !denied || ctx.Err() != nil {
-			return commandResult(r.text, r.err, j.isolated), true
+			return r.result(j.isolated), true
 		}
 		if !d.ask(ctx, j.command, send) {
 			return "Denied outside the read-only sandbox. Do not retry.", false
@@ -140,9 +139,14 @@ func (d *directions) finishJob(ctx context.Context, dir string, j job, send func
 	return "Running in the background. Do not repeat the command.", true
 }
 
-func commandResult(out string, err error, isolated bool) string {
+func (o *output) permissionDenied() bool {
+	text := o.String()
+	return strings.Contains(text, "Operation not permitted") || strings.Contains(text, "Permission denied")
+}
+
+func (r commandOutput) result(isolated bool) string {
 	status := "exit 0"
-	if err != nil {
+	if err := r.err; err != nil {
 		status = err.Error()
 		if isolated {
 			status += " (read-only sandbox, no network)"
@@ -151,5 +155,5 @@ func commandResult(out string, err error, isolated bool) string {
 			status = "timed out after 2 minutes"
 		}
 	}
-	return fmt.Sprintf("%s\n%s", status, out)
+	return fmt.Sprintf("%s\n%s", status, r.String())
 }
