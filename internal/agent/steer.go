@@ -9,6 +9,7 @@ type directions struct {
 	inbox       <-chan FollowUp
 	next        FollowUp
 	jobs        []job
+	logs        commandLogs
 }
 
 func (d *directions) pending() bool {

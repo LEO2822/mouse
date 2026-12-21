@@ -174,7 +174,7 @@ Stopping compaction leaves the current history intact.
 | Auto | On macOS, try a read-only sandbox first. If unavailable, ask for approval. |
 | Full access | Run commands as your user without asking. This resets on restart. |
 
-Auto uses macOS `sandbox-exec`. It permits reading the workspace and system resources, and limits writes and network access.
+Auto uses macOS `sandbox-exec`. It permits reading the workspace, the current turn's logs and system resources. It limits writes and network access.
 A permission error can trigger a request to retry the entire command outside the sandbox.
 Use Restricted in sensitive folders. Approving a command permits access beyond the project folder.
 
@@ -188,9 +188,25 @@ Each call keeps its own shell, exit status and output. Results return in request
 
 Bash runs noninteractively with a two-minute timeout and `pipefail` enabled.
 A failed pipeline stage can fail the command even if the final stage succeeds.
-Mouse returns up to 32 KiB of combined output per command. For longer output it keeps the first 8 KiB and last 4 KiB, with a notice in between.
 A turn defaults to 16 model requests and 32 executed commands. When either limit blocks more work, Mouse stops the turn.
 Set positive limits for this launch with `./mouse --max-steps 64 --max-commands 128`.
+
+### Saved command output
+
+Mouse combines standard output and errors. It chooses a preview by size, without a model call.
+
+| Output size | What the model sees |
+| --- | --- |
+| Up to 32 KiB | The full output |
+| Above 32 KiB through 1 MiB | The first and last 1 KiB and a path to the full log |
+| Above 1 MiB or if saving fails | The first 8 KiB and last 4 KiB, with no saved copy |
+
+Mouse can search a log with Bash during the same turn instead of repeating the original command.
+Reading the result can take another model call. Normal permissions and command limits apply.
+Only the preview and any requested excerpts enter the conversation.
+
+Logs can contain secrets. Mouse writes them to a private temporary directory and removes it when the turn finishes, fails or is cancelled.
+A crash or forced shutdown can leave files behind. Resuming a session does not restore access to its logs.
 
 ## Local data
 
