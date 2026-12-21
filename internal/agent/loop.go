@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -44,6 +45,9 @@ func (p Provider) Run(ctx context.Context, dir, mode, prompt string, history []M
 		cancel()
 		for _, j := range d.jobs {
 			<-j.done
+		}
+		if e := d.logs.close(); e != nil {
+			err = errors.Join(err, fmt.Errorf("clean up command logs: %w", e))
 		}
 	}()
 	t = Turn{Messages: []Message{{Role: "user", Text: prompt}}}

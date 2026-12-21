@@ -78,7 +78,7 @@ func (d *directions) commands(ctx context.Context, dir, mode string, calls []Cal
 				break
 			}
 			send(Event{Command: input.Command, Remaining: len(batch) + 1})
-			batch = append(batch, startJob(ctx, dir, input.Command, isolated))
+			batch = append(batch, startJob(ctx, dir, input.Command, isolated, d.logs.dir))
 			if review || !input.IndependentRead {
 				break
 			}
