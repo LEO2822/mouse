@@ -125,7 +125,26 @@ legend {
 }
 
 [hidden] {
-  display: none !important;
+  display: none;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--mono);
+  letter-spacing: -0.02em;
+}
+
+code,
+kbd {
+  font-size: 0.9em;
+}
+
+p code,
+li > code,
+dd code,
+td code {
+  overflow-wrap: anywhere;
 }
 
 .skip {
@@ -216,15 +235,14 @@ legend {
 }
 
 .menu a,
-.foot li a {
+.foot :where(li) a {
   display: block;
   padding: 10px 0;
   text-decoration-color: transparent;
 }
 
-.menu a:hover,
-.foot li a:hover,
-.menu a[aria-current] {
+:where(.menu, .foot li) a:hover,
+:where(.menu) a[aria-current] {
   text-decoration-color: var(--tail);
   text-decoration-thickness: 2px;
 }
@@ -269,8 +287,7 @@ main {
   background: var(--paper) url("paper.svg");
 }
 
-main > section + section,
-main > .page-title + section {
+main > :where(section, .page-title) + section {
   position: relative;
   border-top: 1px solid var(--track);
 }
@@ -307,11 +324,8 @@ main > .split::after {
 }
 
 .split.full {
+  --lead-width: 70ch;
   grid-template-columns: minmax(0, 1fr);
-}
-
-.full .lead > p {
-  max-width: 70ch;
 }
 
 .split > * {
@@ -319,12 +333,12 @@ main > .split::after {
 }
 
 .lead > p {
-  max-width: 34ch;
+  max-width: var(--lead-width, 34ch);
   margin-top: 16px;
   color: var(--soft);
 }
 
-.split > :last-child > * + * {
+.split > :where(:last-child) > * + * {
   margin-top: 20px;
 }
 
@@ -403,7 +417,7 @@ main > .split::after {
   letter-spacing: -0.02em;
 }
 
-.turn fieldset > p {
+.turn p {
   margin-top: 6px;
   color: var(--soft);
   font-size: 0.9375rem;
@@ -423,7 +437,7 @@ main > .split::after {
   cursor: pointer;
 }
 
-.turn label:hover {
+:where(.turn, .switch) label:hover {
   background: var(--wash);
 }
 
@@ -438,27 +452,27 @@ main > .split::after {
   border: 1px solid var(--soft);
 }
 
-.turn input:checked {
+:where(.turn) input:checked {
   border-color: var(--tail);
   background: var(--tail);
 }
 
-.turn input:focus-visible {
+:where(.turn) input:focus-visible {
   outline: 0;
 }
 
-.turn label:has(:focus-visible) {
+:where(.turn) label:has(:focus-visible) {
   outline: 2px solid var(--tail);
   outline-offset: -2px;
 }
 
-.turn label code {
+.turn code {
   font-size: 0.8125rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.turn label span {
+.turn span {
   color: var(--soft);
   font-size: 0.875rem;
   line-height: 1.35;
@@ -535,25 +549,6 @@ main > .split::after {
 }
 
 /* Text blocks */
-
-code,
-kbd,
-pre {
-  font-family: var(--mono);
-  letter-spacing: -0.02em;
-}
-
-code,
-kbd {
-  font-size: 0.9em;
-}
-
-p code,
-li > code,
-dd code,
-td code {
-  overflow-wrap: anywhere;
-}
 
 kbd {
   display: inline-block;
@@ -642,7 +637,7 @@ kbd {
   counter-increment: step;
 }
 
-.steps > li + li {
+.steps > :where(li) + li {
   margin-top: 24px;
 }
 
@@ -660,7 +655,7 @@ kbd {
   text-align: center;
 }
 
-.steps > li > * + * {
+.steps > :where(li) > * + * {
   margin-top: 12px;
 }
 
@@ -690,12 +685,8 @@ kbd {
   cursor: pointer;
 }
 
-.switch label + label {
+.switch :where(label) + label {
   border-left: 1px solid var(--ink);
-}
-
-.switch label:hover {
-  background: var(--wash);
 }
 
 .switch input {
@@ -706,13 +697,13 @@ kbd {
   cursor: pointer;
 }
 
-.switch label:has(:checked) {
+:where(.switch) label:has(:checked) {
   background: var(--ink);
   color: #fff;
 }
 
 /* The switch already names the open system. */
-.installer:has(:checked) h3 {
+:where(.installer):has(:checked) h3 {
   display: none;
 }
 
@@ -732,6 +723,10 @@ kbd {
 }
 
 /* Launch steps follow the open system. Without :has() both show, each with its label. */
+.on-unix + .on-windows {
+  margin-top: 12px;
+}
+
 main:has(#os-windows:checked) .on-unix,
 main:has(#os-macos:checked) .on-windows,
 main:has(#os-linux:checked) .on-windows {
@@ -742,10 +737,6 @@ main:has(#os-linux:checked) .on-windows {
   margin-bottom: 6px;
   color: var(--soft);
   font-size: 0.9375rem;
-}
-
-.on-unix + .on-windows {
-  margin-top: 12px;
 }
 
 .screen {
@@ -824,7 +815,7 @@ thead th {
 }
 
 .data td,
-.data thead th + th {
+.data thead :where(th) + th {
   text-align: right;
 }
 
@@ -853,7 +844,7 @@ thead th {
   border-top: 1px solid var(--ink);
 }
 
-.loop li:last-child {
+:where(.loop) li:last-child {
   border-top-color: transparent;
 }
 
@@ -955,7 +946,7 @@ thead th {
   list-style: none;
 }
 
-.split > .index > li {
+.index > li {
   margin: 0;
   padding: 14px 0;
   border-top: 1px solid var(--track);
@@ -1060,8 +1051,8 @@ thead th {
   padding-left: 20px;
 }
 
-.chapters section > ul li::marker,
-.prose li::marker {
+.prose li::marker,
+.chapters section > ul li::marker {
   color: var(--tail);
 }
 
@@ -1243,7 +1234,7 @@ thead th {
     font-size: 1.25rem;
   }
 
-  .menu li + li {
+  .menu :where(li) + li {
     border-top: 1px solid var(--track);
   }
 
@@ -1264,7 +1255,7 @@ thead th {
     border-left: 1px solid var(--ink);
   }
 
-  .loop li:last-child {
+  :where(.loop) li:last-child {
     border-left-color: transparent;
   }
 
