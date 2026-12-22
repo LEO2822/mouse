@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouse: a coding agent with one tool, Bash</title>
+<meta name="description" content="Mouse is a terminal coding agent for macOS, Linux and Windows. It finds files, edits code and runs tests with shell commands.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:title" content="Mouse: a coding agent with one tool, Bash">
+<meta property="og:description" content="Mouse is a terminal coding agent for macOS, Linux and Windows. It finds files, edits code and runs tests with shell commands.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://leo2822.github.io/mouse/assets/social.png">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/spline-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+<div class="bar">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<nav aria-label="Main">
+<button class="menu-button" type="button" popovertarget="menu">Menu</button>
+<ul class="menu" id="menu" popover>
+<li><a href="#install">Install</a></li>
+<li><a href="#first-task">Get started</a></li>
+<li><a href="guide.html">Guide</a></li>
+<li><a href="benchmarks.html">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<main id="main">
+
+<section class="hero">
+<h1>A coding agent with one tool: Bash</h1>
+<div class="intro">
+<p>Mouse runs in your terminal on macOS, Linux and Windows. The model finds files, edits code and runs tests with shell commands. By default, you review every command first.</p>
+<p class="actions"><a class="button" href="#install">Install Mouse</a><a class="button quiet" href="guide.html">Read the guide</a></p>
+</div>
+<div class="turn">
+<!-- plot:start -->
+<svg class="plot" viewBox="0 -16 640 470" preserveAspectRatio="xMaxYMid slice" role="img" aria-labelledby="plot-title">
+<title id="plot-title">A line drawing of a mouse that lives in a spiral shell. Its tail runs along the ground and ends in a terminal cursor.</title>
+<style>.turn:has(#step-1:checked){--pen-x:399.7px;--pen-y:114px}
+.turn:has(#step-2:checked){--pen-x:442.2px;--pen-y:136.7px}
+.turn:has(#step-3:checked){--pen-x:467.7px;--pen-y:182.5px}
+.turn:has(#step-4:checked){--pen-x:464.1px;--pen-y:239.4px}
+.turn:has(#step-5:checked){--pen-x:427.2px;--pen-y:289.5px}</style>
+<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5"/></pattern></defs>
+<path class="guide" d="M0 372H640M372 -16V454M0 190H640"/>
+<path class="guide" d="M10 454v-5M20 454v-5M30 454v-5M40 454v-5M50 454v-10M60 454v-5M70 454v-5M80 454v-5M90 454v-5M100 454v-10M110 454v-5M120 454v-5M130 454v-5M140 454v-5M150 454v-10M160 454v-5M170 454v-5M180 454v-5M190 454v-5M200 454v-10M210 454v-5M220 454v-5M230 454v-5M240 454v-5M250 454v-10M260 454v-5M270 454v-5M280 454v-5M290 454v-5M300 454v-10M310 454v-5M320 454v-5M330 454v-5M340 454v-5M350 454v-10M360 454v-5M370 454v-5M380 454v-5M390 454v-5M400 454v-10M410 454v-5M420 454v-5M430 454v-5M440 454v-5M450 454v-10M460 454v-5M470 454v-5M480 454v-5M490 454v-5M500 454v-10M510 454v-5M520 454v-5M530 454v-5M540 454v-5M550 454v-10M560 454v-5M570 454v-5M580 454v-5M590 454v-5M600 454v-10M610 454v-5M620 454v-5M630 454v-5"/>
+<path class="skin" d="M396 352C412 344 470 336 484 350C492 360 486 374 470 374H392C382 374 382 360 396 352Z"/>
+<path class="ink" d="M396 367L392 374M406 366L403 374"/>
+<path class="shell-fill" d="M337.8 254.4L331.6 251.9L325.6 248.8L319.8 245.1L314.3 240.9L309.1 236.2L304.4 230.9L300 225.1L296.1 218.9L292.8 212.3L290 205.3L287.9 198L286.4 190.4L285.5 182.7L285.4 174.7L286 166.7L287.3 158.7L289.3 150.7L292.1 142.8L295.6 135.1L299.9 127.7L304.9 120.5L310.6 113.8L316.9 107.5L323.9 101.7L331.5 96.5L339.6 91.9L348.2 88.1L357.2 85L366.6 82.6L376.3 81.1L386.3 80.5L396.4 80.8L406.5 82L416.6 84.1L426.7 87.2L436.5 91.2L446.1 96.1L455.4 101.9L464.1 108.7L472.4 116.3L480 124.7L487 133.9L493.1 143.8L498.5 154.4L502.9 165.6L506.3 177.2L508.8 189.3L510.1 201.7L510.3 214.4L509.4 227.2L507.3 240L504 252.8L499.6 265.4L493.9 277.7L487.1 289.6L479.1 301L470.1 311.7L459.9 321.8L448.8 331L436.7 339.3L423.7 346.6L410 352.8L395.6 357.7L380.6 361.4L365.1 363.8L349.2 364.8L333.1 364.4L316.9 362.5L300.7 359.1L284.7 354.2Z"/>
+<path class="shell-fill" d="M337.8 254.4L316 258V364L352 340Z"/>
+<path class="ribs" d="M374.5 192.6Q377.5 193.8 378.5 196.7M374.2 193Q377 194.6 377.6 197.7M373.8 193.4Q376.4 195.4 376.5 198.6M373.3 193.7Q375.7 196.1 375.3 199.3M372.8 193.9Q374.8 196.7 374 199.9M372.2 194.1Q373.9 197.2 372.6 200.3M371.6 194.1Q372.8 197.6 371.1 200.5M371 194.1Q371.8 197.8 369.5 200.5M370.4 194Q370.6 197.8 368 200.3M369.8 193.8Q369.5 197.7 366.4 199.8M369.2 193.6Q368.3 197.4 364.9 199.1M368.7 193.2Q367.2 197 363.5 198.2M368.2 192.8Q366.1 196.4 362.3 197M367.7 192.2Q365.1 195.6 361.1 195.7M367.4 191.6Q364.3 194.6 360.2 194.2M367.1 191Q363.5 193.6 359.4 192.5M366.9 190.3Q362.9 192.4 358.9 190.7M366.8 189.5Q362.4 191.1 358.7 188.8M366.8 188.8Q362.2 189.7 358.7 186.9M366.9 188Q362.1 188.3 359 184.9M367.1 187.2Q362.3 186.8 359.6 183M367.5 186.5Q362.6 185.4 360.5 181.1M368 185.8Q363.2 183.9 361.7 179.3M368.5 185.2Q364 182.6 363.1 177.7M369.2 184.6Q365 181.3 364.8 176.3M369.9 184.1Q366.1 180.2 366.7 175.1M370.8 183.8Q367.5 179.3 368.8 174.1M371.7 183.5Q369 178.5 371.1 173.5M372.6 183.4Q370.7 177.9 373.5 173.2M373.6 183.4Q372.4 177.6 376 173.2M374.5 183.6Q374.2 177.5 378.4 173.6M375.5 183.9Q376 177.7 380.9 174.4M376.4 184.3Q377.9 178.1 383.3 175.5M377.3 184.9Q379.7 178.9 385.5 177M378.1 185.6Q381.4 179.9 387.5 178.8M378.8 186.4Q382.9 181.1 389.4 180.9M379.4 187.4Q384.4 182.6 390.9 183.3M379.9 188.4Q385.6 184.3 392 186M380.2 189.6Q386.6 186.2 392.8 188.9M380.3 190.7Q387.3 188.3 393.2 191.9M380.3 192Q387.7 190.5 393.2 195M380.1 193.2Q387.8 192.8 392.7 198.1M379.7 194.4Q387.6 195.1 391.8 201.2M379.2 195.6Q387 197.4 390.3 204.2M378.5 196.7Q386.1 199.7 388.5 207.1M377.6 197.7Q384.8 201.8 386.2 209.6M376.5 198.6Q383.2 203.8 383.5 211.9M375.3 199.3Q381.4 205.6 380.4 213.8M374 199.9Q379.2 207.2 377 215.3M372.6 200.3Q376.8 208.4 373.4 216.3M371.1 200.5Q374.2 209.3 369.6 216.8M369.5 200.5Q371.4 209.8 365.7 216.8M368 200.3Q368.5 209.9 361.7 216.2M366.4 199.8Q365.5 209.7 357.8 215M364.9 199.1Q362.6 208.9 354 213.2M363.5 198.2Q359.8 207.8 350.4 210.8M362.3 197Q357 206.2 347.2 207.9M361.7 196.4Q355.8 205.3 345.7 206.3M361.2 195.7Q354.6 204.3 344.3 204.6M360.7 195Q353.4 203.1 343.1 202.8M360.2 194.2Q352.4 201.9 342 200.8M359.8 193.4Q351.4 200.6 341 198.8M359.5 192.6Q350.4 199.3 340.1 196.7M359.2 191.8Q349.6 197.8 339.4 194.5M359 190.9Q348.9 196.3 338.8 192.2M358.8 190Q348.3 194.7 338.4 189.9M358.7 189Q347.7 193.1 338.1 187.5M358.7 188.1Q347.3 191.4 338 185.1M358.7 187.1Q347 189.7 338.1 182.7M358.8 186.2Q346.8 187.9 338.3 180.2M359 185.2Q346.8 186.1 338.8 177.8M359.2 184.3Q346.9 184.3 339.4 175.3M359.5 183.3Q347.1 182.5 340.1 172.9M359.9 182.4Q347.4 180.7 341.1 170.5M360.3 181.5Q347.9 178.9 342.2 168.2M360.8 180.6Q348.4 177.1 343.5 165.9M361.4 179.7Q349.2 175.3 345 163.7M362 178.9Q350 173.6 346.6 161.6M362.7 178.1Q351 171.9 348.4 159.6M363.5 177.3Q352.1 170.3 350.4 157.7M364.3 176.6Q353.3 168.7 352.5 155.9M365.2 176Q354.7 167.2 354.7 154.3M366.2 175.4Q356.1 165.8 357.1 152.7M367.1 174.9Q357.7 164.5 359.6 151.4M368.2 174.4Q359.4 163.3 362.2 150.2M369.2 174Q361.2 162.2 364.9 149.2M370.3 173.7Q363.1 161.2 367.8 148.4M371.5 173.4Q365 160.4 370.7 147.8M372.6 173.3Q367 159.6 373.6 147.3M373.8 173.2Q369.1 159.1 376.6 147.1M375 173.2Q371.3 158.6 379.7 147.1M376.2 173.2Q373.5 158.3 382.8 147.3M377.4 173.4Q375.8 158.2 385.9 147.7M378.7 173.7Q378 158.2 389 148.3M379.9 174Q380.3 158.3 392.1 149.2M381.1 174.4Q382.6 158.7 395.1 150.3M382.2 174.9Q384.9 159.2 398.1 151.6M383.4 175.5Q387.2 159.8 401 153.1M384.5 176.2Q389.4 160.7 403.8 154.9M385.6 177Q391.6 161.7 406.6 156.8M386.6 177.8Q393.8 162.8 409.2 159M387.5 178.8Q395.9 164.1 411.6 161.4M388.5 179.8Q397.9 165.6 414 164M389.3 180.9Q399.8 167.2 416.2 166.7M390.1 182Q401.7 169 418.1 169.6M390.8 183.2Q403.4 170.9 420 172.7M391.4 184.5Q405 173 421.6 176M392 185.8Q406.4 175.2 422.9 179.3M392.4 187.2Q407.7 177.5 424.1 182.8M392.8 188.6Q408.9 179.9 425 186.5M393.1 190.1Q409.9 182.4 425.7 190.2M393.2 191.6Q410.7 185.1 426.1 194M393.3 193.1Q411.4 187.7 426.3 197.8M393.2 194.6Q411.9 190.5 426.1 201.7M393.1 196.1Q412.2 193.3 425.8 205.6M392.8 197.7Q412.3 196.2 425.1 209.5M392.4 199.2Q412.1 199.1 424.1 213.4M392 200.7Q411.8 202 422.9 217.3M391.4 202.2Q411.3 204.9 421.4 221.1M390.7 203.7Q410.6 207.8 419.6 224.8M389.9 205.1Q409.6 210.6 417.5 228.4M388.9 206.5Q408.5 213.4 415.2 232M387.9 207.8Q407.1 216.2 412.6 235.3M386.8 209Q405.5 218.9 409.7 238.6M385.6 210.2Q403.8 221.5 406.6 241.6M384.2 211.4Q401.8 224 403.2 244.5M382.8 212.4Q399.7 226.3 399.6 247.1M381.3 213.3Q397.3 228.6 395.8 249.5M379.8 214.2Q394.8 230.7 391.8 251.6M378.1 214.9Q392.1 232.6 387.6 253.5M376.4 215.5Q389.3 234.4 383.3 255.1M374.7 216.1Q386.3 235.9 378.8 256.5M372.8 216.5Q383.2 237.3 374.1 257.5M371 216.7Q379.9 238.5 369.4 258.2M369.1 216.9Q376.6 239.4 364.6 258.5M367.2 216.9Q373.1 240.1 359.7 258.5M365.2 216.8Q369.6 240.6 354.8 258.2M363.3 216.5Q366 240.8 349.8 257.6M361.4 216.1Q362.4 240.8 344.9 256.5M359.4 215.5Q358.7 240.6 340 255.1M357.5 214.9Q355 240 335.1 253.4M355.7 214Q351.4 239.2 330.4 251.3M353.8 213.1Q347.8 238.2 325.7 248.9M352.1 212Q344.2 236.8 321.2 246.1M351 211.3Q342 235.9 318.5 244.2M350 210.5Q339.9 234.9 316 242.3M349 209.7Q337.9 233.8 313.5 240.2M348.1 208.8Q335.8 232.6 311 238M347.2 207.9Q333.9 231.3 308.7 235.7M346.3 207Q331.9 229.9 306.4 233.3M345.4 206Q330 228.4 304.2 230.7M344.6 204.9Q328.2 226.9 302.2 228.1M343.8 203.9Q326.4 225.2 300.2 225.4M343.1 202.8Q324.7 223.5 298.3 222.5M342.4 201.6Q323 221.7 296.5 219.6M341.8 200.4Q321.4 219.8 294.9 216.6M341.2 199.2Q319.9 217.8 293.4 213.5M340.6 198Q318.4 215.8 291.9 210.3M340.1 196.7Q317 213.6 290.7 207M339.6 195.4Q315.7 211.5 289.5 203.7M339.2 194Q314.5 209.2 288.5 200.3M338.9 192.7Q313.4 206.9 287.6 196.8M338.6 191.3Q312.4 204.5 286.9 193.3M338.4 189.9Q311.5 202.1 286.3 189.7M338.2 188.5Q310.6 199.6 285.8 186.1M338.1 187Q309.9 197.1 285.5 182.5M338 185.6Q309.3 194.5 285.4 178.8M338 184.1Q308.7 191.9 285.4 175.1M338.1 182.7Q308.3 189.2 285.5 171.3M338.2 181.2Q308 186.5 285.9 167.6M338.4 179.7Q307.8 183.8 286.3 163.8M338.7 178.3Q307.7 181.1 287 160.1M339 176.8Q307.8 178.3 287.8 156.3M339.4 175.3Q307.9 175.5 288.7 152.6M339.8 173.9Q308.2 172.7 289.9 148.9M340.3 172.4Q308.6 170 291.2 145.2M340.9 171Q309.1 167.2 292.6 141.6M341.5 169.6Q309.7 164.4 294.2 138M342.2 168.2Q310.4 161.6 296 134.4M343 166.8Q311.3 158.9 297.9 130.9M343.8 165.5Q312.3 156.2 300 127.5M344.7 164.2Q313.4 153.5 302.3 124.1M345.6 162.9Q314.6 150.8 304.7 120.8M346.6 161.6Q315.9 148.2 307.2 117.6M347.7 160.4Q317.4 145.6 309.9 114.5M348.8 159.2Q319 143.1 312.8 111.5M349.9 158.1Q320.7 140.6 315.8 108.5M351.2 157Q322.5 138.1 318.9 105.7M352.5 155.9Q324.4 135.8 322.2 103M353.8 154.9Q326.4 133.5 325.6 100.5M355.2 153.9Q328.6 131.2 329.1 98M356.6 153Q330.8 129.1 332.7 95.7M358.1 152.2Q333.1 127 336.5 93.6M359.6 151.4Q335.6 125.1 340.4 91.6M361.2 150.7Q338.1 123.2 344.3 89.7M362.8 150Q340.8 121.4 348.4 88M364.4 149.4Q343.5 119.7 352.6 86.5M366.1 148.9Q346.3 118.1 356.8 85.1M367.8 148.4Q349.2 116.7 361.2 83.9M369.5 148Q352.2 115.3 365.6 82.9M371.2 147.6Q355.2 114.1 370.1 82M373 147.4Q358.3 113 374.6 81.3M374.8 147.2Q361.5 112 379.2 80.9M376.6 147.1Q364.7 111.1 383.9 80.6M378.5 147.1Q368 110.4 388.5 80.5M380.3 147.1Q371.3 109.8 393.2 80.6M382.2 147.2Q374.7 109.3 398 80.9M384 147.4Q378.1 109 402.7 81.4M385.9 147.7Q381.6 108.8 407.4 82.1M387.8 148.1Q385 108.8 412.2 83M389.6 148.5Q388.5 108.9 416.9 84.2M391.4 149Q392 109.2 421.6 85.5M393.3 149.6Q395.6 109.6 426.3 87M395.1 150.3Q399.1 110.1 430.9 88.7M396.9 151Q402.6 110.8 435.5 90.7M398.7 151.9Q406.1 111.7 440 92.8M400.4 152.8Q409.6 112.7 444.5 95.2M402.1 153.8Q413 113.9 448.8 97.7M403.8 154.9Q416.5 115.2 453.2 100.4M405.5 156Q419.8 116.7 457.4 103.4M407.1 157.3Q423.2 118.3 461.5 106.5M408.7 158.6Q426.5 120.1 465.5 109.8M410.2 159.9Q429.7 122 469.3 113.3M411.6 161.4Q432.9 124 473.1 117M413.1 162.9Q436 126.3 476.7 120.9M414.4 164.5Q439 128.6 480.2 124.9M415.7 166.1Q442 131.1 483.5 129.2M417 167.9Q444.8 133.7 486.7 133.5M418.1 169.6Q447.6 136.5 489.7 138.1M419.3 171.5Q450.3 139.4 492.5 142.7M420.3 173.4Q452.8 142.4 495.1 147.6M421.3 175.3Q455.3 145.6 497.6 152.5M422.1 177.3Q457.6 148.9 499.8 157.6M422.9 179.3Q459.8 152.2 501.9 162.8M423.7 181.4Q461.8 155.7 503.7 168.1M424.3 183.6Q463.8 159.3 505.4 173.6M424.9 185.7Q465.6 163 506.8 179.1M425.3 187.9Q467.2 166.8 508 184.7M425.7 190.2Q468.7 170.7 508.9 190.4M426 192.4Q470 174.7 509.6 196.2M426.2 194.7Q471.2 178.7 510.1 202M426.3 197Q472.2 182.9 510.4 207.9M426.3 199.4Q473 187 510.3 213.9M426.1 201.7Q473.7 191.3 510.1 219.8M425.9 204Q474.2 195.6 509.6 225.8M425.6 206.4Q474.5 199.9 508.8 231.8M425.2 208.7Q474.6 204.3 507.8 237.8M424.7 211.1Q474.6 208.7 506.5 243.7M424.1 213.4Q474.4 213.1 504.9 249.7M423.4 215.7Q473.9 217.5 503.1 255.6M422.6 218Q473.3 222 501.1 261.5M421.7 220.3Q472.5 226.4 498.8 267.3M420.7 222.6Q471.5 230.9 496.2 273.1M419.6 224.8Q470.3 235.3 493.4 278.8M418.4 227Q469 239.7 490.3 284.4M417.1 229.2Q467.4 244 486.9 289.8M415.7 231.3Q465.6 248.3 483.3 295.2M414.2 233.3Q463.7 252.6 479.5 300.5M412.6 235.3Q461.5 256.8 475.4 305.6M410.9 237.3Q459.2 260.9 471.1 310.6M409.1 239.2Q456.7 265 466.6 315.4M407.2 241Q454 268.9 461.8 320.1M405.3 242.8Q451.1 272.8 456.8 324.6M403.2 244.5Q448 276.6 451.6 328.8M401.1 246.1Q444.8 280.3 446.2 332.9M398.9 247.6Q441.4 283.8 440.5 336.8M396.6 249Q437.8 287.2 434.7 340.5M394.2 250.4Q434 290.5 428.7 344M391.8 251.6Q430.1 293.7 422.5 347.2M389.3 252.8Q426.1 296.7 416.2 350.2M386.8 253.9Q421.9 299.6 409.7 352.9M384.2 254.8Q417.5 302.2 403 355.3M381.5 255.7Q413 304.8 396.2 357.5M378.8 256.5Q408.4 307.1 389.3 359.5M376 257.1Q403.7 309.3 382.2 361.1M373.2 257.6Q398.8 311.3 375.1 362.5M370.4 258Q393.9 313 367.8 363.5M367.5 258.3Q388.8 314.6 360.5 364.3M364.6 258.5Q383.6 316 353.1 364.7M361.7 258.6Q378.4 317.2 345.6 364.9M358.7 258.5Q373.1 318.1 338.1 364.7M355.7 258.3Q367.7 318.9 330.6 364.2M352.8 258Q362.2 319.4 323 363.4M349.8 257.6Q356.7 319.6 315.4 362.3M346.8 257Q351.2 319.7 307.9 360.8M343.9 256.3Q345.6 319.5 300.3 359"/>
+<path class="cell cell-1" d="M378.7 147.1Q368.4 110.3 389 80.5L398.2 80.9L407.4 82.1L416.7 84.1L425.8 86.8L434.8 90.4L443.6 94.7L452.1 99.7Q415.6 114.8 403.4 154.6L400.1 152.6L396.6 150.9L393.1 149.5L389.5 148.5L385.9 147.7L382.3 147.2L378.7 147.1Z"/>
+<path class="cell cell-2" d="M403.4 154.6Q415.6 114.8 452.1 99.7L460.2 105.5L468 112.1L475.2 119.3L482 127.2L488.2 135.7L493.7 144.8L498.5 154.4Q456.2 146.8 421.6 176.1L419.7 172.3L417.6 168.7L415.1 165.4L412.5 162.3L409.6 159.4L406.6 156.9L403.4 154.6Z"/>
+<path class="cell cell-3" d="M421.6 176.1Q456.2 146.8 498.5 154.4L502.5 164.6L505.8 175.1L508.2 186L509.7 197.2L510.4 208.6L510.1 220.2L508.8 231.9Q474.5 200 425.6 206.4L426.1 201.9L426.3 197.3L426 192.8L425.4 188.4L424.5 184.2L423.2 180L421.6 176.1Z"/>
+<path class="cell cell-4" d="M425.6 206.4Q474.5 200 508.8 231.9L506.5 243.5L503.3 255.1L499.1 266.5L493.9 277.7L487.8 288.5L480.7 298.9L472.6 308.9Q460 259.5 411.5 236.6L414.6 232.7L417.4 228.6L419.8 224.4L421.8 220L423.5 215.5L424.8 211L425.6 206.4Z"/>
+<path class="cell cell-5" d="M411.5 236.6Q460 259.5 472.6 308.9L463.7 318.2L454 326.9L443.4 334.9L432.1 342.1L420 348.4L407.4 353.8L394.2 358.1Q411.7 305.5 380.7 255.9L385.9 254.2L390.8 252.1L395.6 249.6L400 246.8L404.1 243.7L408 240.3L411.5 236.6Z"/>
+<path class="ink" d="M380.7 255.9Q411.7 305.5 394.2 358.1M411.5 236.6Q460 259.5 472.6 308.9M425.6 206.4Q474.5 200 508.8 231.9M421.6 176.1Q456.2 146.8 498.5 154.4M403.4 154.6Q415.6 114.8 452.1 99.7M378.7 147.1Q368.4 110.3 389 80.5M355.8 153.5Q329.6 130.2 330.8 96.9M341.4 169.8Q309.6 164.9 294 138.6M338.3 189.6Q311.3 201.6 286.2 189M345.8 206.4Q330.8 229.1 305.2 231.9M359.9 215.7Q359.6 240.6 341.2 255.5M375.4 215.9Q387.6 235.3 380.7 255.9M387.5 208.3Q406.5 217.3 411.5 236.6M393 196.4Q412.2 193.9 425.6 206.4M391.4 184.5Q405 173.1 421.6 176.1M384.3 176.1Q389.1 160.5 403.4 154.6M374.6 173.2Q370.6 158.7 378.7 147.1M365.7 175.7Q355.4 166.6 355.8 153.5M360 182.1Q347.5 180.1 341.4 169.8M358.8 189.8Q348.2 194.5 338.3 189.6M361.7 196.4Q355.9 205.3 345.8 206.4M367.3 200.1Q367.1 209.9 359.9 215.7M373.3 200.1Q378.1 207.8 375.4 215.9M378.1 197.2Q385.5 200.7 387.5 208.3M380.2 192.5Q387.8 191.5 393 196.4M379.6 187.9Q384.9 183.4 391.4 184.5M376.8 184.6Q378.7 178.4 384.3 176.1M373 183.4Q371.4 177.7 374.6 173.2M369.5 184.4Q365.5 180.8 365.7 175.7M367.3 186.9Q362.4 186.1 360 182.1M366.8 189.9Q362.7 191.8 358.8 189.8M368 192.5Q365.7 196 361.7 196.4M370.1 194Q370.1 197.8 367.3 200.1M372.5 194Q374.4 197 373.3 200.1M374.4 192.8Q377.3 194.2 378.1 197.2"/>
+<path class="ink" d="M374.5 192.6L374.3 192.9L374.1 193.1L373.8 193.3L373.5 193.5L373.2 193.7L372.9 193.8L372.6 194L372.2 194.1L371.8 194.1L371.5 194.1L371.1 194.1L370.7 194.1L370.3 194L369.9 193.9L369.6 193.7L369.2 193.5L368.9 193.3L368.5 193.1L368.2 192.8L367.9 192.5L367.7 192.1L367.4 191.7L367.2 191.3L367.1 190.9L366.9 190.5L366.8 190L366.8 189.6L366.8 189.1L366.8 188.6L366.9 188.1L367 187.6L367.2 187.2L367.4 186.7L367.7 186.2L368 185.8L368.3 185.4L368.7 185L369.1 184.7L369.6 184.4L370 184.1L370.6 183.9L371.1 183.7L371.7 183.5L372.3 183.4L372.9 183.4L373.5 183.4L374.1 183.5L374.7 183.6L375.3 183.8L375.9 184L376.5 184.3L377 184.7L377.6 185.1L378.1 185.6L378.5 186.1L378.9 186.6L379.3 187.2L379.6 187.9L379.9 188.5L380.1 189.2L380.2 190L380.3 190.7L380.3 191.5L380.3 192.2L380.2 193L380 193.8L379.7 194.5L379.4 195.3L378.9 196L378.5 196.7L377.9 197.3L377.3 197.9L376.6 198.5L375.9 199L375.1 199.4L374.3 199.8L373.4 200.1L372.5 200.3L371.6 200.5L370.6 200.5L369.7 200.5L368.7 200.4L367.7 200.2L366.7 199.9L365.8 199.5L364.9 199L364 198.5L363.1 197.8L362.3 197.1L361.6 196.3L360.9 195.4L360.3 194.4L359.8 193.4L359.4 192.4L359.1 191.2L358.8 190.1L358.7 188.9L358.7 187.7L358.8 186.4L359 185.2L359.3 184L359.7 182.7L360.3 181.6L360.9 180.4L361.7 179.3L362.6 178.3L363.5 177.3L364.6 176.4L365.8 175.6L367 174.9L368.3 174.3L369.7 173.8L371.2 173.5L372.7 173.3L374.2 173.2L375.7 173.2L377.3 173.4L378.9 173.7L380.4 174.2L381.9 174.8L383.4 175.6L384.8 176.5L386.2 177.5L387.4 178.7L388.6 180L389.7 181.4L390.6 182.9L391.4 184.5L392.1 186.2L392.7 188L393 189.9L393.2 191.8L393.3 193.8L393.1 195.7L392.8 197.7L392.3 199.7L391.6 201.6L390.8 203.5L389.7 205.3L388.5 207.1L387.1 208.7L385.5 210.3L383.8 211.7L381.9 213L380 214.1L377.8 215L375.6 215.8L373.3 216.4L370.9 216.7L368.5 216.9L366 216.8L363.5 216.5L361 216L358.6 215.3L356.2 214.3L353.8 213.1L351.5 211.6L349.4 210L347.3 208.1L345.5 206L343.8 203.8L342.3 201.3L340.9 198.7L339.9 196L339 193.1L338.4 190.2L338.1 187.1L338 184L338.3 180.9L338.8 177.7L339.6 174.6L340.7 171.5L342.1 168.5L343.7 165.5L345.7 162.8L347.9 160.1L350.4 157.6L353.1 155.4L356.1 153.3L359.3 151.5L362.7 150L366.2 148.8L369.9 147.9L373.7 147.3L377.6 147.1L381.6 147.2L385.5 147.6L389.5 148.5L393.4 149.7L397.3 151.2L401.1 153.2L404.7 155.5L408.1 158.1L411.4 161.1L414.4 164.4L417.1 168L419.5 171.9L421.6 176L423.3 180.4L424.7 185L425.6 189.7L426.2 194.6L426.2 199.6L425.9 204.6L425.1 209.6L423.8 214.6L422 219.6L419.8 224.4L417.1 229L414 233.5L410.5 237.7L406.5 241.7L402.1 245.3L397.4 248.6L392.3 251.4L386.9 253.8L381.2 255.8L375.4 257.2L369.3 258.2L363.1 258.6L356.7 258.4L350.4 257.6L344 256.3L337.8 254.4L331.6 251.9L325.6 248.8L319.8 245.1L314.3 240.9L309.1 236.2L304.4 230.9L300 225.1L296.1 218.9L292.8 212.3L290 205.3L287.9 198L286.4 190.4L285.5 182.7L285.4 174.7L286 166.7L287.3 158.7L289.3 150.7L292.1 142.8L295.6 135.1L299.9 127.7L304.9 120.5L310.6 113.8L316.9 107.5L323.9 101.7L331.5 96.5L339.6 91.9L348.2 88.1L357.2 85L366.6 82.6L376.3 81.1L386.3 80.5L396.4 80.8L406.5 82L416.6 84.1L426.7 87.2L436.5 91.2L446.1 96.1L455.4 101.9L464.1 108.7L472.4 116.3L480 124.7L487 133.9L493.1 143.8L498.5 154.4L502.9 165.6L506.3 177.2L508.8 189.3L510.1 201.7L510.3 214.4L509.4 227.2L507.3 240L504 252.8L499.6 265.4L493.9 277.7L487.1 289.6L479.1 301L470.1 311.7L459.9 321.8L448.8 331L436.7 339.3L423.7 346.6L410 352.8L395.6 357.7L380.6 361.4L365.1 363.8L349.2 364.8L333.1 364.4L316.9 362.5L300.7 359.1L284.7 354.2"/>
+
+<path class="skin" d="M196 230C180 200 188 168 216 162C240 158 256 176 256 204Z"/>
+<path class="fold" d="M205 222C196 202 200 180 218 175C230 173 238 180 242 190"/>
+<path class="skin" d="M252 352C240 356 224 362 216 368C214 372 218 374 224 374H262C272 374 278 366 276 358Z"/>
+<path class="ink" d="M224 367L228 373M234 364L238 373"/>
+<path class="skin" d="M126 311C160 290 188 236 246 217 300 206 334 250 338 306C338 336 334 354 326 366C300 372 272 366 246 349 206 341 150 330 126 311Z"/>
+<path class="contour" d="M337.6 301Q346.7 333.8 323.7 366.5M337.1 297Q346.6 332 321.8 366.9M336.5 292.8Q346.4 330 319.7 367.2M335.6 288.2Q346.1 327.9 317.5 367.5M334.6 283.3Q345.6 325.6 315 367.8M333.3 278.1Q344.9 323.1 312.3 368M331.6 272.6Q344 320.4 309.3 368.2M329.5 266.8Q342.8 317.5 306.1 368.3M326.9 260.7Q341.2 314.5 302.6 368.2M323.7 254.4Q339.1 311.2 298.7 368M319.9 248Q336.5 307.8 294.5 367.6M315.2 241.5Q333.3 304.2 289.9 366.9M309.5 235.1Q329.1 300.5 284.9 365.9M302.6 229Q324 296.7 279.5 364.5M294.4 223.5Q317.7 293.1 273.5 362.6M284.6 219.1Q309.9 289.6 267 360.2M272.9 216.1Q300.4 286.6 260 357M259 215.4Q288.8 284.2 252.5 353"/>
+<path class="skin" d="M236 238C212 214 212 172 246 158C282 146 314 172 310 210C307 240 282 256 260 253C250 251 242 246 236 238Z"/>
+<path class="fold" d="M248 238C224 212 230 178 258 171C284 166 301 186 298 210M249.4 236C227.4 212.2 232.9 181.1 258.5 174.7C282.3 170.1 297.9 188.4 295.1 210.3M250.7 233.9C230.8 212.3 235.8 184.1 259 178.3C280.6 174.2 294.7 190.8 292.2 210.7M252.1 231.9C234.2 212.5 238.7 187.2 259.5 182C278.9 178.2 291.6 193.1 289.3 211M253.4 229.8C237.6 212.7 241.6 190.2 260 185.6C277.2 182.3 288.4 195.5 286.4 211.4M254.8 227.8C241 212.9 244.5 193.3 260.6 189.3C275.5 186.4 285.3 197.9 283.6 211.7M256.2 225.8C244.4 213 247.3 196.4 261.1 192.9C273.8 190.5 282.1 200.3 280.7 212M257.5 223.7C247.8 213.2 250.2 199.4 261.6 196.6C272.1 194.6 279 202.7 277.8 212.4M258.9 221.7C251.2 213.4 253.1 202.5 262.1 200.2C270.4 198.6 275.8 205 274.9 212.7"/>
+<path class="halo" d="M192 281a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z"/>
+<path class="eye" d="M194 281a7 7 0 1 0 14 0a7 7 0 1 0 -14 0z"/>
+<path class="glint" d="M197 278.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z"/>
+<path class="ink" d="M146 321C154 326 164 326 172 320"/>
+<path class="whisker" d="M158 309C186 304 212 304 236 312M158 313C184 314 208 320 228 334M156 317C176 324 192 336 204 354"/>
+<path class="nose" d="M127 321C117 319 113 308 121 302C130 298 138 305 137 313C136 319 132 322 127 321Z"/>
+
+<path class="mark" d="M369 369h6v6h-6zM369 -16h6v6h-6zM0 369h6v6h-6zM634 369h6v6h-6z"/>
+<path class="tail" d="M474 346C500 366 520 372 548 372H604"/>
+<path class="cursor" d="M606 350h11v22h-11z"/>
+<g class="gantry"><path class="rail" d="M0 -480V480"/><path class="rail" d="M-640 0H640"/><path class="pen" d="M-4 -4h8v8h-8z"/></g>
+</svg>
+<!-- plot:end -->
+<fieldset>
+<legend>An example turn</legend>
+<p>You ask: “Raise the client timeout to 60 seconds.” Pick a command to find its chamber.</p>
+<ol>
+<li><label><input type="radio" name="step" id="step-1" checked><code>rg -n '30 \* time' .</code><span>Find the code</span></label></li>
+<li><label><input type="radio" name="step" id="step-2"><code>sed -n '1,60p' client.go</code><span>Read the file</span></label></li>
+<li><label><input type="radio" name="step" id="step-3"><code>perl -pi -e 's/30 \*/60 */' client.go</code><span>Make the change</span></label></li>
+<li><label><input type="radio" name="step" id="step-4"><code>go test ./...</code><span>Run the tests</span></label></li>
+<li><label><input type="radio" name="step" id="step-5"><code>git diff</code><span>Check the result</span></label></li>
+</ol>
+<p class="note">Each large chamber is one command. The inner coils are earlier turns.</p>
+</fieldset>
+</div>
+</section>
+
+<!-- install:start
+Everything about installing lives between these markers. To add an OS, add a radio and
+a .os-panel with a matching id, then extend the :has() lists in assets/site.css. -->
+<section class="split" id="install">
+<div class="lead">
+<h2>Install</h2>
+<p>One command installs Mouse. It supports x64 and ARM64 computers, and you do not need Go.</p>
+</div>
+<div class="installer">
+<fieldset class="switch">
+<legend>Your system</legend>
+<label><input type="radio" name="os" id="os-macos" checked>macOS</label>
+<label><input type="radio" name="os" id="os-linux">Linux</label>
+<label><input type="radio" name="os" id="os-windows">Windows</label>
+</fieldset>
+
+<div class="os-panel" id="install-macos">
+<h3>macOS</h3>
+<ol class="steps">
+<li><p>Run this in Terminal.</p>
+<pre class="code wrap"><code>curl -fsSL https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.sh | sh</code></pre></li>
+<li><p>Check the version.</p>
+<pre class="code wrap"><code>~/.local/bin/mouse --version</code></pre></li>
+</ol>
+<dl class="facts">
+<div><dt>Location</dt><dd><code>~/.local/bin/mouse</code>. The installer needs no sudo and does not change your shell profile.</dd></div>
+<div><dt>Short name</dt><dd>If <code>~/.local/bin</code> is on your <code>PATH</code>, type <code>mouse</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
+</div>
+
+<div class="os-panel" id="install-linux">
+<h3>Linux</h3>
+<ol class="steps">
+<li><p>Run this in a terminal.</p>
+<pre class="code wrap"><code>curl -fsSL https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.sh | sh</code></pre></li>
+<li><p>Check the version.</p>
+<pre class="code wrap"><code>~/.local/bin/mouse --version</code></pre></li>
+</ol>
+<dl class="facts">
+<div><dt>You need</dt><dd>Bash at <code>/bin/bash</code>. To sign in, you also need a desktop keyring and a browser.</dd></div>
+<div><dt>No keyring?</dt><dd>Set your OpenRouter key as an <a href="guide.html#environment-key">environment variable</a>.</dd></div>
+<div><dt>Location</dt><dd><code>~/.local/bin/mouse</code>. The installer needs no sudo and does not change your shell profile.</dd></div>
+<div><dt>Short name</dt><dd>If <code>~/.local/bin</code> is on your <code>PATH</code>, type <code>mouse</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
+</div>
+
+<div class="os-panel" id="install-windows">
+<h3>Windows</h3>
+<ol class="steps">
+<li><p>Run this in PowerShell.</p>
+<pre class="code wrap"><code>irm https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.ps1 | iex</code></pre></li>
+<li><p>Close the terminal and open it again. Then check the version.</p>
+<pre class="code wrap"><code>mouse --version</code></pre></li>
+</ol>
+<dl class="facts">
+<div><dt>Bash included</dt><dd>The installer downloads its own copy of Portable Git for Windows, which has Bash, and checks its SHA-256. You do not need WSL or a separate Git install.</dd></div>
+<div><dt>Location</dt><dd><code>%LOCALAPPDATA%\Programs\Mouse</code>. The installer adds this folder to your user <code>PATH</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
+</div>
+
+<p class="note">The command downloads a script and runs it. You can <a href="https://github.com/LEO2822/mouse/releases/latest">review the scripts, downloads and SHA256SUMS</a> first.</p>
+</div>
+</section>
+<!-- install:end -->
+
+<section class="split" id="first-task">
+<div class="lead">
+<h2>Run a first task</h2>
+<p>Start with a question about your code. Review each command before you let it run.</p>
+</div>
+<div>
+<ol class="steps">
+<li><p>Open Mouse from your project folder. Replace <code>my-project</code> with your folder.</p>
+<div class="on-unix">
+<p class="label">macOS and Linux</p>
+<pre class="code"><code>cd ~/my-project
+~/.local/bin/mouse</code></pre>
+</div>
+<div class="on-windows">
+<p class="label">Windows PowerShell</p>
+<pre class="code"><code>cd ~\my-project
+mouse</code></pre>
+</div></li>
+<li><p>Choose <b>OpenRouter</b> and paste an API key. Or choose <b>Continue with ChatGPT</b> and sign in with an <a href="https://developers.openai.com/siwc/token-sharing-open-source">eligible plan</a>.</p></li>
+<li><p>Type to filter the models. Press <kbd>Enter</kbd> to pick one.</p></li>
+<li><p>Send a prompt.</p>
+<pre class="code wrap"><code>Explain how this project handles errors. Read the code without changing it.</code></pre></li>
+<li><p>Read each command, then press <kbd>Ctrl+Y</kbd> to run it once or <kbd>N</kbd> to deny it.</p>
+<figure class="screen">
+<pre><span class="warn">Run outside the sandbox?</span>
+<b>"rg -n 'err != nil' --glob '*.go'"</b>
+<span class="dim">ctrl+y allow once    n deny    esc twice to stop</span></pre>
+<figcaption>An approved command runs as you. It can reach files outside the project.</figcaption>
+</figure></li>
+</ol>
+</div>
+</section>
+
+<section class="split" id="demo">
+<div class="lead">
+<h2>Try it without an account</h2>
+<p>The demo uses the real interface with scripted replies. It calls no model and is not part of the installed program.</p>
+</div>
+<div>
+<p>You build the demo from source. You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. These commands are for macOS and Linux.</p>
+<pre class="code wrap"><code>git clone https://github.com/LEO2822/mouse
+cd mouse
+go test -c -o ./dist/mouse-demo ./internal/ui
+MOUSE_TEST_TERMINAL=1 ./dist/mouse-demo -test.run '^TestLive$'</code></pre>
+<p>Choose <b>OpenRouter</b>, then <b>sample/beta</b>. Then send one of these words. The <a href="https://github.com/LEO2822/mouse#try-the-demo">README</a> has the same steps.</p>
+<table class="pairs">
+<thead><tr><th scope="col">Send</th><th scope="col">What you see</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>tool</code></th><td>A permission check for <code>sleep 2</code>. Press <kbd>N</kbd> to deny it.</td></tr>
+<tr><th scope="row"><code>markdown</code></th><td>A formatted reply that arrives in pieces.</td></tr>
+<tr><th scope="row"><code>retry</code></th><td>A simulated outage, a countdown and a second try.</td></tr>
+<tr><th scope="row"><code>burst</code></th><td>A longer reply that arrives all at once.</td></tr>
+<tr><th scope="row"><code>highlight</code></th><td>Go code with syntax colors.</td></tr>
+<tr><th scope="row"><code>/quit</code></th><td>Closes the demo.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="split" id="how-it-works">
+<div class="lead">
+<h2>How a turn works</h2>
+<p>A turn starts with your prompt. It ends when the model replies.</p>
+</div>
+<div>
+<ol class="loop">
+<li><b>Prompt</b><span>You type a task.</span></li>
+<li><b>Model</b><span>It writes a Bash command or a reply.</span></li>
+<li><b>Permission check</b><span>You allow or deny the command.</span></li>
+<li><b>Bash</b><span>The command runs in your project folder.</span></li>
+</ol>
+<p class="return">Output and exit status go back to the model.</p>
+<dl class="facts">
+<div><dt>Limits per turn</dt><dd>16 model requests and 32 commands. <a href="guide.html#commands">Change them</a></dd></div>
+<div><dt>Parallel reads</dt><dd>Up to four at once, in Auto with the macOS sandbox or in Full access.</dd></div>
+<div><dt>Large output</dt><dd>The model sees a short preview and searches a saved copy. <a href="guide.html#saved-logs">See the sizes</a></dd></div>
+</dl>
+</div>
+</section>
+
+<section class="split" id="benchmark">
+<div class="lead">
+<h2>What one tool costs</h2>
+<p>Three agents solved the same ten small Python tasks, three times each. All of them passed 30 of 30.</p>
+</div>
+<div>
+<p>Total tokens for 30 tasks. Each full line is 10,000 tokens.</p>
+<dl class="tokens">
+<div><dt>Mouse, 1 tool</dt><dd>106,691</dd>
+<!-- strip-mouse:start -->
+<svg class="strip strip-mouse" viewBox="0 0 131 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0.5 0V1M1.5 0V1M2.5 0V1M3.5 0V1M4.5 0V1M5.5 0V1M6.5 0V1M7.5 0V1M8.5 0V1M9.5 0V1"/></svg>
+<!-- strip-mouse:end --></div>
+<div><dt>Codex, 12 tools</dt><dd>1,208,944</dd>
+<!-- strip-codex:start -->
+<svg class="strip strip-codex" viewBox="0 0 131 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0.5 0V1M1.5 0V1M2.5 0V1M3.5 0V1M4.5 0V1M5.5 0V1M6.5 0V1M7.5 0V1M8.5 0V1M9.5 0V1M10.5 0V1M11.5 0V1M12.5 0V1M13.5 0V1M14.5 0V1M15.5 0V1M16.5 0V1M17.5 0V1M18.5 0V1M19.5 0V1M20.5 0V1M21.5 0V1M22.5 0V1M23.5 0V1M24.5 0V1M25.5 0V1M26.5 0V1M27.5 0V1M28.5 0V1M29.5 0V1M30.5 0V1M31.5 0V1M32.5 0V1M33.5 0V1M34.5 0V1M35.5 0V1M36.5 0V1M37.5 0V1M38.5 0V1M39.5 0V1M40.5 0V1M41.5 0V1M42.5 0V1M43.5 0V1M44.5 0V1M45.5 0V1M46.5 0V1M47.5 0V1M48.5 0V1M49.5 0V1M50.5 0V1M51.5 0V1M52.5 0V1M53.5 0V1M54.5 0V1M55.5 0V1M56.5 0V1M57.5 0V1M58.5 0V1M59.5 0V1M60.5 0V1M61.5 0V1M62.5 0V1M63.5 0V1M64.5 0V1M65.5 0V1M66.5 0V1M67.5 0V1M68.5 0V1M69.5 0V1M70.5 0V1M71.5 0V1M72.5 0V1M73.5 0V1M74.5 0V1M75.5 0V1M76.5 0V1M77.5 0V1M78.5 0V1M79.5 0V1M80.5 0V1M81.5 0V1M82.5 0V1M83.5 0V1M84.5 0V1M85.5 0V1M86.5 0V1M87.5 0V1M88.5 0V1M89.5 0V1M90.5 0V1M91.5 0V1M92.5 0V1M93.5 0V1M94.5 0V1M95.5 0V1M96.5 0V1M97.5 0V1M98.5 0V1M99.5 0V1M100.5 0V1M101.5 0V1M102.5 0V1M103.5 0V1M104.5 0V1M105.5 0V1M106.5 0V1M107.5 0V1M108.5 0V1M109.5 0V1M110.5 0V1M111.5 0V1M112.5 0V1M113.5 0V1M114.5 0V1M115.5 0V1M116.5 0V1M117.5 0V1M118.5 0V1M119.5 0V1"/></svg>
+<!-- strip-codex:end --></div>
+<div><dt>Claude Code, 12 tools</dt><dd>1,300,978</dd>
+<!-- strip-claude:start -->
+<svg class="strip strip-claude" viewBox="0 0 131 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0.5 0V1M1.5 0V1M2.5 0V1M3.5 0V1M4.5 0V1M5.5 0V1M6.5 0V1M7.5 0V1M8.5 0V1M9.5 0V1M10.5 0V1M11.5 0V1M12.5 0V1M13.5 0V1M14.5 0V1M15.5 0V1M16.5 0V1M17.5 0V1M18.5 0V1M19.5 0V1M20.5 0V1M21.5 0V1M22.5 0V1M23.5 0V1M24.5 0V1M25.5 0V1M26.5 0V1M27.5 0V1M28.5 0V1M29.5 0V1M30.5 0V1M31.5 0V1M32.5 0V1M33.5 0V1M34.5 0V1M35.5 0V1M36.5 0V1M37.5 0V1M38.5 0V1M39.5 0V1M40.5 0V1M41.5 0V1M42.5 0V1M43.5 0V1M44.5 0V1M45.5 0V1M46.5 0V1M47.5 0V1M48.5 0V1M49.5 0V1M50.5 0V1M51.5 0V1M52.5 0V1M53.5 0V1M54.5 0V1M55.5 0V1M56.5 0V1M57.5 0V1M58.5 0V1M59.5 0V1M60.5 0V1M61.5 0V1M62.5 0V1M63.5 0V1M64.5 0V1M65.5 0V1M66.5 0V1M67.5 0V1M68.5 0V1M69.5 0V1M70.5 0V1M71.5 0V1M72.5 0V1M73.5 0V1M74.5 0V1M75.5 0V1M76.5 0V1M77.5 0V1M78.5 0V1M79.5 0V1M80.5 0V1M81.5 0V1M82.5 0V1M83.5 0V1M84.5 0V1M85.5 0V1M86.5 0V1M87.5 0V1M88.5 0V1M89.5 0V1M90.5 0V1M91.5 0V1M92.5 0V1M93.5 0V1M94.5 0V1M95.5 0V1M96.5 0V1M97.5 0V1M98.5 0V1M99.5 0V1M100.5 0V1M101.5 0V1M102.5 0V1M103.5 0V1M104.5 0V1M105.5 0V1M106.5 0V1M107.5 0V1M108.5 0V1M109.5 0V1M110.5 0V1M111.5 0V1M112.5 0V1M113.5 0V1M114.5 0V1M115.5 0V1M116.5 0V1M117.5 0V1M118.5 0V1M119.5 0V1M120.5 0V1M121.5 0V1M122.5 0V1M123.5 0V1M124.5 0V1M125.5 0V1M126.5 0V1M127.5 0V1M128.5 0V1M129.5 0V1"/></svg>
+<!-- strip-claude:end --></div>
+</dl>
+<p>These are single-function tasks. They say little about large projects, and they cannot isolate the effect of tool count. <a href="benchmarks.html">Read the results and limits</a></p>
+</div>
+</section>
+
+<section class="split" id="find-help">
+<div class="lead">
+<h2>Find it in the guide</h2>
+</div>
+<ul class="index">
+<li><a href="guide.html#keys">Keys and commands</a><span>Every shortcut, with a filter.</span></li>
+<li><a href="guide.html#steering">Redirect a task</a><span>Correct Mouse while it works.</span></li>
+<li><a href="guide.html#permissions">Permission modes</a><span>Restricted, Auto and Full access.</span></li>
+<li><a href="guide.html#saved-logs">Saved logs</a><span>What happens to large output.</span></li>
+<li><a href="guide.html#files">Mention files</a><span>Attach a file with @.</span></li>
+<li><a href="guide.html#unattended">Unattended runs</a><span>Pipe in a prompt and get JSON.</span></li>
+<li><a href="guide.html#local-data">Local data</a><span>What Mouse stores, and where.</span></li>
+<li><a href="guide.html#source-checks">Check the source</a><span>Run the tests yourself.</span></li>
+</ul>
+</section>
+
+</main>
+<footer class="site-footer">
+<div class="foot">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<ul>
+<li><a href="guide.html">Guide</a></li>
+<li><a href="benchmarks.html">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">Source code</a></li>
+<li><a href="https://github.com/LEO2822/mouse/issues">Report a problem</a></li>
+</ul>
+</div>
+</footer>
+</body>
+</html>
