@@ -6,15 +6,25 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"mouse/internal/auth"
 )
 
+func setLogTemp(t *testing.T, root string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Setenv("TMP", root)
+	} else {
+		t.Setenv("TMPDIR", root)
+	}
+}
+
 func TestLogBoundaries(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("TMPDIR", root)
+	setLogTemp(t, root)
 	raw := bytes.Repeat([]byte("abc\x00def\n"), maxLog/8+1)
 	for _, n := range []int{maxOutput, maxOutput + 1, maxLog, maxLog + 1} {
 		var o output
@@ -36,13 +46,17 @@ func TestLogBoundaries(t *testing.T) {
 		if err != nil || len(files) != 1 {
 			t.Fatal(files, err)
 		}
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil || filepath.Dir(logs.dir) != resolved {
+			t.Fatal("unexpected log location", logs.dir, err)
+		}
 		name := filepath.Join(logs.dir, files[0].Name())
 		data, err := os.ReadFile(name)
 		if err != nil || !bytes.Equal(data, raw[:n]) {
 			t.Fatal("incorrect log at", n, err)
 		}
 		for path, perm := range map[string]os.FileMode{logs.dir: 0700, name: 0600} {
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != perm {
+			if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != perm {
 				t.Fatal("unexpected permissions", path, err)
 			}
 		}
@@ -50,7 +64,7 @@ func TestLogBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("TMPDIR", filepath.Join(root, "missing"))
+	setLogTemp(t, filepath.Join(root, "missing"))
 	var o output
 	o.Write(raw[:maxOutput+1])
 	if got := new(commandLogs).preview(&o); got != o.String() {
@@ -60,7 +74,7 @@ func TestLogBoundaries(t *testing.T) {
 
 func TestReadSavedLog(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", t.TempDir())
+	setLogTemp(t, t.TempDir())
 	t.Setenv("MOUSE_LOG_DIR", "unrelated")
 	d := new(directions)
 	ignore := func(Event) {}
@@ -78,7 +92,7 @@ func TestReadSavedLog(t *testing.T) {
 
 func testTurnRemovesLogs(t *testing.T) {
 	dir, root := t.TempDir(), t.TempDir()
-	t.Setenv("TMPDIR", root)
+	setLogTemp(t, root)
 	mock(t, func(*http.Request) string {
 		return `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"bash","arguments":"{\"command\":\"printf '%40000s' x\"}"}}]},"finish_reason":"tool_calls"}]}`
 	})

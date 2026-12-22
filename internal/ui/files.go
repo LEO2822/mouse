@@ -14,12 +14,14 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"mouse/internal/platform"
 )
 
 const fileLimit = 64 << 10
 
 func projectPath(path string) bool {
-	if strings.HasPrefix(path, ":") || !fs.ValidPath(path) || strings.ContainsAny(path, "\n\r\t\"\\") || clean(path) != path {
+	if strings.HasPrefix(path, ":") || !fs.ValidPath(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, "\n\r\t\"\\") || clean(path) != path {
 		return false
 	}
 	for part := range strings.SplitSeq(strings.ToLower(path), "/") {
@@ -52,7 +54,7 @@ func ignoredFiles(dir string, paths []string) (map[string]bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "check-ignore", "--stdin", "-z")
+	cmd := exec.CommandContext(ctx, platform.Git(), "-c", "core.fsmonitor=false", "check-ignore", "--stdin", "-z")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	data, err := cmd.Output()
@@ -81,6 +83,7 @@ func projectFiles(dir string) []string {
 			return fs.SkipAll
 		}
 		name, err := filepath.Rel(dir, path)
+		name = filepath.ToSlash(name)
 		if err != nil || !projectPath(name) {
 			if d.IsDir() {
 				return fs.SkipDir

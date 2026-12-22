@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mouse/internal/platform"
 )
 
 func TestProjectFiles(t *testing.T) {
@@ -35,10 +37,31 @@ func TestProjectFiles(t *testing.T) {
 	if !slices.Contains(projectFiles(dir), "read me.txt") {
 		t.Fatal("no local files")
 	}
-	if err := exec.Command("git", "init", "-q", dir).Run(); err != nil {
+	if err := exec.Command(platform.Git(), "init", "-q", dir).Run(); err != nil {
 		t.Fatal(err)
 	}
 	if got := projectFiles(dir); !slices.Equal(got, []string{"big", "binary", "read me.txt"}) {
 		t.Fatal(got)
+	}
+}
+
+func TestNestedProjectFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "with spaces.go"), []byte("package demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectFiles(dir); !slices.Equal(got, []string{"src/with spaces.go"}) {
+		t.Fatal(got)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if got, err := readText(root, "src/with spaces.go"); err != nil || got != "package demo" {
+		t.Fatal(got, err)
 	}
 }
