@@ -29,5 +29,12 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w" -o ./mouse${{ runner.os == 'Windows' && '.exe' || '' }} .
-      - name: Check the installed version
+      - name: Check the binary version
         run: ./mouse${{ runner.os == 'Windows' && '.exe' || '' }} --version
+      - name: Verify the Unix installer and checksum failures
+        if: runner.os != 'Windows'
+        run: bash scripts/test-install.sh
+      - name: Verify the Windows installer and private Bash runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-install.ps1
