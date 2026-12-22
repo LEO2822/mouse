@@ -74,6 +74,25 @@ func TestBashReportsPipelineFailure(t *testing.T) {
 	}
 }
 
+func TestShellEnvironment(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project with spaces")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	init := filepath.Join(dir, "init.sh")
+	if err := os.WriteFile(init, []byte("echo unexpected"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BASH_ENV", init)
+	t.Setenv("OpenAI_Api_Key", "do-not-inherit")
+	t.Setenv("mouse_LOG_DIR", "wrong")
+	out, err := run(t.Context(), dir, `test -n "$BASH_VERSION" && test -z "$OpenAI_Api_Key$mouse_LOG_DIR" &&
+		printf 'a b\n' > "two words" && grep 'a b' "$MOUSE_LOG_DIR/two words"`, false, dir)
+	if err != nil || out.String() != "a b\n" {
+		t.Fatalf("incorrect shell setup: %v, %q", err, out.String())
+	}
+}
+
 func TestIsolation(t *testing.T) {
 	if !isolation() {
 		t.Skip("macOS only")

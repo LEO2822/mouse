@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"mouse/internal/platform"
 )
 
 const (
@@ -75,7 +76,11 @@ func isolation() bool {
 func run(ctx context.Context, dir, command string, isolated bool, logDir string) (output, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	args := []string{"/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command}
+	bash, err := platform.Bash()
+	if err != nil {
+		return output{}, err
+	}
+	args := []string{bash, "--noprofile", "--norc", "-o", "pipefail", "-c", command}
 	if isolated {
 		root, err := filepath.EvalSymlinks(dir)
 		if err != nil {
@@ -89,23 +94,21 @@ func run(ctx context.Context, dir, command string, isolated bool, logDir string)
 	if !isolated {
 		cmd.Env = nil
 		for _, pair := range os.Environ() {
-			if strings.HasPrefix(pair, "MOUSE_LOG_DIR=") {
-				continue
-			}
-			if !strings.HasPrefix(pair, "OPENROUTER_API_KEY=") && !strings.HasPrefix(pair, "OPENAI_API_KEY=") {
+			name, _, _ := strings.Cut(pair, "=")
+			switch strings.ToUpper(name) {
+			case "MOUSE_LOG_DIR", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BASH_ENV":
+			default:
 				cmd.Env = append(cmd.Env, pair)
 			}
 		}
 	}
 	if logDir != "" {
-		cmd.Env = append(cmd.Env, "MOUSE_LOG_DIR="+logDir)
+		cmd.Env = append(cmd.Env, "MOUSE_LOG_DIR="+filepath.ToSlash(logDir))
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	var buf output
 	cmd.Stdout, cmd.Stderr = &buf, &buf
-	err := cmd.Run()
+	err = runShell(ctx, cmd)
 	if ctx.Err() != nil {
 		return output{}, ctx.Err()
 	}
