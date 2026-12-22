@@ -13,9 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -124,11 +122,7 @@ func callback(q url.Values, state, registered string) (string, error) {
 
 func (s Store) Login(ctx context.Context) error {
 	return s.login(ctx, func(uri string) error {
-		browser := "xdg-open"
-		if runtime.GOOS == "darwin" {
-			browser = "/usr/bin/open"
-		}
-		return exec.CommandContext(ctx, browser, uri).Run()
+		return openBrowser(ctx, uri)
 	})
 }
 

@@ -8,6 +8,25 @@ import (
 	"testing"
 )
 
+func TestAccountLock(t *testing.T) {
+	store := Store{Dir: t.TempDir()}
+	err := store.locked(func() error {
+		if err := store.locked(func() error {
+			t.Fatal("second refresh started while the first held the lock")
+			return nil
+		}); err == nil {
+			t.Fatal("second lock succeeded")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.locked(func() error { return nil }); err != nil {
+		t.Fatal("lock was not released", err)
+	}
+}
+
 func TestStore(t *testing.T) {
 	keyring.MockInit()
 	s := Store{t.TempDir()}

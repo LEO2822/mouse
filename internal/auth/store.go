@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zalando/go-keyring"
@@ -55,7 +54,7 @@ func (s Store) locked(fn func() error) error {
 		return err
 	}
 	defer f.Close()
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = lockAccount(f); err != nil {
 		return errors.New("another Mouse session is signing in or refreshing. Try again shortly")
 	}
 	return fn()
