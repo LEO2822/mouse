@@ -2,6 +2,12 @@ name: Desktop verification
 
 on:
   workflow_dispatch:
+    inputs:
+      download:
+        description: Also test the installer from a published release
+        type: choice
+        default: skip
+        options: [skip, version, latest]
 
 permissions:
   contents: read
@@ -38,3 +44,29 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-install.ps1
+      - name: Install the published Unix release
+        if: inputs.download != 'skip' && runner.os != 'Windows'
+        shell: bash
+        env:
+          DOWNLOAD: ${{ inputs.download }}
+        run: |
+          export HOME="$RUNNER_TEMP/clean home"
+          version=$(./mouse --version | cut -d ' ' -f 2)
+          path="download/v$version"
+          if [[ $DOWNLOAD == latest ]]; then path=latest/download; fi
+          curl -fsSL "https://github.com/LEO2822/mouse/releases/$path/install.sh" | sh
+          test "$("$HOME/.local/bin/mouse" --version)" = "mouse $version"
+      - name: Install the published Windows release
+        if: inputs.download != 'skip' && runner.os == 'Windows'
+        shell: powershell
+        env:
+          DOWNLOAD: ${{ inputs.download }}
+        run: |
+          $version = (.\mouse.exe --version).Split(' ')[1]
+          $path = if ($env:DOWNLOAD -eq 'latest') { 'latest/download' } else { "download/v$version" }
+          Invoke-RestMethod "https://github.com/LEO2822/mouse/releases/$path/install.ps1" | Invoke-Expression
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\Mouse'
+          if ((Get-Command mouse.exe).Source -ne "$target\mouse.exe") { throw 'Wrong install path' }
+          if ((mouse.exe --version) -ne "mouse $version") { throw 'Unexpected installed version' }
+          & "$target\runtime\usr\bin\bash.exe" --noprofile --norc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Bash failed' }
