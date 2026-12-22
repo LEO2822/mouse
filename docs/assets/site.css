@@ -810,8 +810,8 @@ thead th {
   overflow-x: auto;
 }
 
-.data {
-  min-width: 480px;
+.data td {
+  white-space: nowrap;
 }
 
 .data td,
@@ -827,7 +827,11 @@ thead th {
   position: sticky;
   left: 0;
   background: var(--sheet);
-  white-space: nowrap;
+}
+
+#results .data tr > :nth-child(2) {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* The loop: prompt, model, check, Bash, then back to the model */
@@ -1212,6 +1216,19 @@ thead th {
 /* Phones */
 
 @media (max-width: 640px) {
+  .data {
+    font-size: clamp(0.8125rem, 3.8vw, 1rem);
+  }
+
+  .data thead th {
+    font-size: inherit;
+    vertical-align: bottom;
+  }
+
+  .data :is(td, th):not(:last-child) {
+    padding-right: clamp(5px, 1.8vw, 12px);
+  }
+
   .menu-button {
     display: inline-block;
   }
