@@ -9,6 +9,7 @@ require (
 	github.com/atotto/clipboard v0.1.4
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/sys v0.47.0
 )
 
 require (
@@ -31,5 +32,4 @@ require (
 	github.com/xo/terminfo v1.0.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
 )
