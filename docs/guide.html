@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouse guide: keys, permissions and saved logs</title>
+<meta name="description" content="Shortcuts, permission modes, file mentions, saved logs, unattended runs and local data for the Mouse coding agent.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:title" content="Mouse guide: keys, permissions and saved logs">
+<meta property="og:description" content="Shortcuts, permission modes, file mentions, saved logs, unattended runs and local data for the Mouse coding agent.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://leo2822.github.io/mouse/assets/social.png">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/spline-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+<div class="bar">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<nav aria-label="Main">
+<button class="menu-button" type="button" popovertarget="menu">Menu</button>
+<ul class="menu" id="menu" popover>
+<li><a href="index.html#install">Install</a></li>
+<li><a href="index.html#first-task">Get started</a></li>
+<li><a href="guide.html" aria-current="page">Guide</a></li>
+<li><a href="benchmarks.html">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<main id="main" class="manual">
+<div class="page-title">
+<h1>User guide</h1>
+<p>New to Mouse? <a href="index.html#install">Install it</a> and <a href="index.html#first-task">run a first task</a>. Examples here use <code>mouse</code>. If macOS or Linux cannot find it, type <code>~/.local/bin/mouse</code>.</p>
+</div>
+<nav class="toc" aria-label="On this page">
+<button class="toc-button" type="button" popovertarget="toc">On this page</button>
+<ul id="toc" popover>
+<li><a href="#keys">Keys and commands</a></li>
+<li><a href="#steering">Redirect a task</a></li>
+<li><a href="#drafts">Stash a draft</a></li>
+<li><a href="#files">Mention files</a></li>
+<li><a href="#effort">Set reasoning effort</a></li>
+<li><a href="#status">Read the status line</a></li>
+<li><a href="#permissions">Permission modes</a></li>
+<li><a href="#commands">How commands run</a></li>
+<li><a href="#saved-logs">Saved logs</a></li>
+<li><a href="#unattended">Unattended runs</a></li>
+<li><a href="#local-data">Local data</a></li>
+<li><a href="#source-checks">Check the source</a></li>
+</ul>
+</nav>
+<div class="chapters">
+<section id="keys">
+<h2>Keys and commands</h2>
+<div class="filter" hidden><label for="key-filter">Filter keys and commands</label><input id="key-filter" type="search" autocomplete="off" spellcheck="false" placeholder="Try stop, draft or model"><p role="status"></p></div>
+<table class="pairs keys">
+<caption>Send and stop</caption>
+<tbody>
+<tr><th scope="row"><kbd>Enter</kbd></th><td>Send a prompt, redirect an active task or choose a menu item</td></tr>
+<tr><th scope="row"><kbd>Ctrl+T</kbd></th><td>Queue a separate task while Mouse works</td></tr>
+<tr><th scope="row"><kbd>Alt+Enter</kbd> or <kbd>Ctrl+J</kbd></th><td>Insert a new line</td></tr>
+<tr><th scope="row"><kbd>Ctrl+G</kbd></th><td>With an empty prompt, take back the last queued prompt</td></tr>
+<tr><th scope="row"><kbd>Esc</kbd> twice</th><td>Stop an active turn. Press both within 1.5 seconds. Your next draft stays.</td></tr>
+<tr><th scope="row"><kbd>Ctrl+C</kbd></th><td>Stop a turn, or exit when idle</td></tr>
+</tbody>
+</table>
+<table class="pairs keys">
+<caption>Write a prompt</caption>
+<tbody>
+<tr><th scope="row"><kbd>↑</kbd> / <kbd>↓</kbd></th><td>Move between lines, then to the start or end. Press again for older or newer prompts.</td></tr>
+<tr><th scope="row"><kbd>Alt+S</kbd> or <kbd>Ctrl+S</kbd></th><td>Stash a draft. With an empty prompt, open the stash.</td></tr>
+<tr><th scope="row"><kbd>Tab</kbd></th><td>Restore the latest stash from an empty prompt, or complete a file mention</td></tr>
+<tr><th scope="row"><kbd>@</kbd></th><td>Search project files. Pick one with ↑ or ↓ and insert it with Tab.</td></tr>
+<tr><th scope="row"><kbd>Esc</kbd></th><td>Close a menu or clear an idle draft</td></tr>
+</tbody>
+</table>
+<table class="pairs keys">
+<caption>Answer a permission check</caption>
+<tbody>
+<tr><th scope="row"><kbd>Ctrl+Y</kbd></th><td>Run the command once</td></tr>
+<tr><th scope="row"><kbd>N</kbd> or <kbd>Enter</kbd></th><td>Deny the command</td></tr>
+<tr><th scope="row"><kbd>Esc</kbd> twice</th><td>Stop the turn</td></tr>
+</tbody>
+</table>
+<table class="pairs keys">
+<caption>Commands. Type / to filter them in Mouse.</caption>
+<tbody>
+<tr><th scope="row"><code>/provider</code></th><td>Switch providers, replace a key or sign in again</td></tr>
+<tr><th scope="row"><code>/model</code></th><td>Load and search the provider’s models</td></tr>
+<tr><th scope="row"><code>/effort</code></th><td>Choose how much reasoning the model uses</td></tr>
+<tr><th scope="row"><code>/mode</code></th><td>Change Bash permissions</td></tr>
+<tr><th scope="row"><code>/stash</code></th><td>Browse saved drafts</td></tr>
+<tr><th scope="row"><code>/copy</code></th><td>Copy the last completed reply as Markdown</td></tr>
+<tr><th scope="row"><code>/clear</code></th><td>Clear the screen and keep the conversation</td></tr>
+<tr><th scope="row"><code>/new</code></th><td>Start fresh. Saved sessions stay on disk.</td></tr>
+<tr><th scope="row"><code>/resume</code></th><td>Load the latest session for this folder and provider</td></tr>
+<tr><th scope="row"><code>/compact</code></th><td>Replace active history with a summary</td></tr>
+<tr><th scope="row"><code>/help</code></th><td>Show shortcuts</td></tr>
+<tr><th scope="row"><code>/quit</code></th><td>Exit</td></tr>
+</tbody>
+</table>
+<p>Mouse keeps your last 100 prompts in memory. From an empty prompt, press <kbd>↑</kbd> to recall one.</p>
+<p>On a Mac, <kbd>Alt</kbd> is the Option key. Some terminals keep <kbd>Alt+Enter</kbd> for themselves. Use <kbd>Ctrl+J</kbd> there.</p>
+</section>
+
+<section id="steering">
+<h2>Redirect a task</h2>
+<p>Type a correction while Mouse works and press <kbd>Enter</kbd>.</p>
+<ul>
+<li>If the model is replying, Mouse stops the reply and sends your correction with the conversation so far.</li>
+<li>Commands that already run continue. Commands from the old request that have not started are skipped.</li>
+<li>During <code>/compact</code>, your correction waits for the summary.</li>
+</ul>
+<p>To add a separate task, press <kbd>Ctrl+T</kbd>. Mouse queues up to eight prompts and runs them in order. If a turn stops or fails, the queue stops too.</p>
+<p>To stop, press <kbd>Esc</kbd> twice or <kbd>Ctrl+C</kbd>. File changes already made stay in place.</p>
+</section>
+
+<section id="drafts">
+<h2>Stash a draft</h2>
+<p>Press <kbd>Alt+S</kbd> or <kbd>Ctrl+S</kbd> to put a draft aside. Mouse keeps up to 20 drafts per folder, even after a restart.</p>
+<p>Open the list with <code>/stash</code>. <kbd>Enter</kbd> restores a draft and <kbd>Ctrl+D</kbd> deletes it.</p>
+<p class="note">Drafts are plain text on your disk. Do not stash secrets.</p>
+</section>
+
+<section id="files">
+<h2>Mention files</h2>
+<p>Type <kbd>@</kbd> and part of a name to attach a file. Use quotes for names with spaces.</p>
+<pre class="code"><code>Compare @main.go with @"old copy.go"</code></pre>
+<ul>
+<li>Attach up to eight UTF-8 text files. Each can be 64 KiB, and all of them together 96 KiB.</li>
+<li>Mouse reads the files when you send or queue the prompt. Your provider receives the contents.</li>
+<li>Mouse skips hidden paths, symlinks, Git-ignored files, common build folders and some common secret filenames.</li>
+<li>In a Git project, the file list needs Git. The Windows installer includes it.</li>
+<li>If one file fails a check, Mouse keeps your draft and sends nothing.</li>
+<li>To write a name without attaching it, use <code>@@name</code>.</li>
+</ul>
+<p class="note">Mouse cannot detect every secret. Check files before you send them.</p>
+</section>
+
+<section id="effort">
+<h2>Set reasoning effort</h2>
+<p>Type <code>/effort</code>, or press <kbd>→</kbd> on a model marked <b>→ effort</b> in the model list. Higher levels can take longer and use more tokens.</p>
+<p>Mouse shows the levels your provider lists for the model. It remembers a choice for each provider and model. <b>Default</b> sends no setting.</p>
+</section>
+
+<section id="status">
+<h2>Read the status line</h2>
+<table class="pairs">
+<thead><tr><th scope="col">State</th><th scope="col">What is happening</th></tr></thead>
+<tbody>
+<tr><th scope="row">Thinking</th><td>Mouse waits for the model.</td></tr>
+<tr><th scope="row">Generating</th><td>The reply is arriving.</td></tr>
+<tr><th scope="row">Asking</th><td>A command needs your permission.</td></tr>
+<tr><th scope="row">Running</th><td>A command is running.</td></tr>
+<tr><th scope="row">Compacting</th><td>The model is summarizing the session.</td></tr>
+<tr><th scope="row">Retrying</th><td>Mouse waits before it tries the provider again.</td></tr>
+</tbody>
+</table>
+<p><b>↑</b> counts input tokens and <b>↓</b> counts output tokens. A <b>~</b> marks an estimate.</p>
+<p>The footer shows how full the model’s context window is. It changes color at 80%.</p>
+<h3 id="compaction">Long conversations</h3>
+<p>At about 80% of the model window or 192 KiB of messages, Mouse summarizes earlier work. The summary uses one model request from the turn limit. The original turns stay in the session file.</p>
+<h3 id="retries">Provider errors</h3>
+<p>Mouse retries temporary errors up to twice before a reply starts. It waits one second, then two. It follows longer provider delays up to 30 seconds. Retries never repeat a Bash command.</p>
+</section>
+
+<section id="permissions">
+<h2>Permission modes</h2>
+<p>Type <code>/mode</code> to switch. Mouse starts in Restricted.</p>
+<dl class="modes">
+<div><dt>Restricted</dt><dd>You review every command. An approved command runs once, as your user.</dd></div>
+<div><dt>Auto</dt><dd>On macOS, commands run in a read-only sandbox first. It limits writes and network access. If a command needs more, Mouse can ask to run all of it again outside the sandbox. On Linux and Windows, Mouse asks before each command.</dd></div>
+<div><dt>Full access</dt><dd>Commands run as your user and Mouse does not ask. This mode ends when you restart Mouse.</dd></div>
+</dl>
+<p class="note">Use Restricted in sensitive folders. An approved command can reach files outside the project.</p>
+<p>Auto uses the macOS tool <code>sandbox-exec</code>. Commands in it can read your workspace, this turn’s logs and system resources.</p>
+</section>
+
+<section id="commands">
+<h2>How commands run</h2>
+<ul>
+<li>Each command gets a new Bash shell in the folder where you opened Mouse.</li>
+<li>macOS and Linux use <code>/bin/bash</code>. Windows uses the Bash that comes with the installer. If it is missing, run the install command again.</li>
+<li>A command stops after two minutes.</li>
+<li><code>pipefail</code> is on. A command can fail if any part of a pipeline fails.</li>
+<li>A turn stops at 16 model requests or 32 commands, when more work would pass the limit.</li>
+</ul>
+<p>Set other limits when you start Mouse.</p>
+<pre class="code"><code>mouse --max-steps 64 --max-commands 128</code></pre>
+<h3 id="parallel-reads">Parallel reads</h3>
+<p>In Auto with the macOS sandbox or in Full access, Mouse runs up to four independent reads at once. Results return in the order the model asked for them.</p>
+<p class="note">The model decides which commands are independent reads. In Full access, that label does not prevent writes.</p>
+</section>
+
+<section id="saved-logs">
+<h2>Saved logs</h2>
+<p>Some commands print too much for the model to read. Mouse saves the full output and shows the model a preview. The model can then search the saved log with Bash instead of running the command again.</p>
+<table class="pairs">
+<thead><tr><th scope="col">Output</th><th scope="col">What the model sees</th></tr></thead>
+<tbody>
+<tr><th scope="row">Up to 32 KiB</th><td>All of it.</td></tr>
+<tr><th scope="row">Above 32 KiB, up to 1 MiB</th><td>The first and last 1 KiB, and the path to the full log.</td></tr>
+<tr><th scope="row">Above 1 MiB, or if saving fails</th><td>The first 8 KiB and last 4 KiB. There is no saved copy.</td></tr>
+</tbody>
+</table>
+<p>In one test, a command printed a 49,000-byte list and deleted its input. The preview missed the row for parcel <code>PK-0523</code>. Mouse found it in the saved log without running the command again.</p>
+<p class="note">Logs can contain secrets. Mouse keeps them in a private temporary folder and removes it when the turn ends. A crash can leave files behind.</p>
+</section>
+
+<section id="unattended">
+<h2>Unattended runs</h2>
+<p>Open Mouse once to choose a provider, model and effort. Then pipe in one prompt per run.</p>
+<pre class="code wrap"><code>echo 'Describe this project' |
+  mouse --run --timeout 5m --max-steps 24 --max-commands 48</code></pre>
+<p>This works in Bash, Zsh and PowerShell.</p>
+<ul>
+<li>Each run starts fresh, ignores file mentions and saves no session.</li>
+<li>The default timeout is 10 minutes after input closes.</li>
+<li>Mouse uses Auto mode. It stops if a command needs approval. On Linux and Windows, every command does.</li>
+<li>After setup, stdout has one JSON object with the reply or error, the model, tokens and time.</li>
+<li>An error exits with a nonzero code. Zero means the turn finished. Check the work yourself.</li>
+</ul>
+<p class="note">Add <code>--full-access</code> only inside a disposable, isolated environment. Commands then run without asking.</p>
+</section>
+
+<section id="local-data">
+<h2>Local data</h2>
+<table class="pairs">
+<thead><tr><th scope="col">Where</th><th scope="col">What</th></tr></thead>
+<tbody>
+<tr><th scope="row">macOS folder</th><td><code>~/Library/Application Support/mouse</code></td></tr>
+<tr><th scope="row">Linux folder</th><td><code>mouse</code> in your user configuration folder, usually <code>~/.config/mouse</code></td></tr>
+<tr><th scope="row">Windows folder</th><td><code>%AppData%\mouse</code></td></tr>
+<tr><th scope="row"><code>config.json</code></th><td>Your settings.</td></tr>
+<tr><th scope="row"><code>account.enc</code></th><td>Your ChatGPT session, encrypted.</td></tr>
+<tr><th scope="row"><code>sessions/</code></th><td>Prompts, replies, commands and output in plain text.</td></tr>
+<tr><th scope="row">System keyring</th><td>Keychain on macOS, a desktop keyring on Linux or Credential Manager on Windows. It holds your OpenRouter key and the key that decrypts the ChatGPT session.</td></tr>
+</tbody>
+</table>
+<p>Switching providers starts a new session. Switching models within a provider keeps the conversation.</p>
+<p class="note">Session files can contain secrets from command output. Check them before you share them.</p>
+<h3 id="environment-key">Use a key without a keyring</h3>
+<p>If <code>OPENROUTER_API_KEY</code> is set, Mouse uses it before the saved key. On macOS or Linux, run this in Bash or Zsh. Paste your key and press <kbd>Enter</kbd>. The key stays hidden and out of your shell history.</p>
+<pre class="code wrap"><code>read -rs OPENROUTER_API_KEY &amp;&amp; export OPENROUTER_API_KEY</code></pre>
+<p>Then open Mouse in the same terminal. The key lasts until you close it. ChatGPT sign-in always needs a keyring.</p>
+</section>
+
+<section id="source-checks">
+<h2>Check the source</h2>
+<p>You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. Run these from a <a href="https://github.com/LEO2822/mouse">copy of the repository</a>. The first command prints nothing when the formatting is correct.</p>
+<pre class="code"><code>gofmt -l .
+go vet ./...
+go test -race ./...
+go build ./...</code></pre>
+<p>The tests need no account. The sign-in test uses a local callback and simulated credentials.</p>
+<p>The <a href="https://github.com/LEO2822/mouse/blob/main/docs/usage.md">full user guide</a> has every detail in one Markdown file.</p>
+</section>
+</div>
+</main>
+<footer class="site-footer">
+<div class="foot">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<ul>
+<li><a href="guide.html">Guide</a></li>
+<li><a href="benchmarks.html">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">Source code</a></li>
+<li><a href="https://github.com/LEO2822/mouse/issues">Report a problem</a></li>
+</ul>
+</div>
+</footer>
+</body>
+</html>
