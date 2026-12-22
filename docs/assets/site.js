@@ -8,7 +8,11 @@ async function copyText(code) {
     return true;
   } catch {
     getSelection().selectAllChildren(code);
+  }
+  try {
     return document.execCommand("copy");
+  } catch {
+    return false;
   }
 }
 
@@ -45,7 +49,7 @@ if (blocks.length) {
   }
 }
 
-// Installer. The address wins, then the reader's system. Phones keep the default.
+// Installer. The address wins, then the last choice, then the reader's system. Phones keep the default.
 const systems = $$('input[name="os"]');
 const nameOf = (input) => input.id.replace("os-", "");
 
@@ -57,16 +61,30 @@ function openSystem() {
   return true;
 }
 
+// Storage can be blocked. The choice then lasts for this page only.
+function savedSystem(value) {
+  try {
+    if (value) localStorage.setItem("mouse-os", value);
+    return localStorage.getItem("mouse-os");
+  } catch {
+    return null;
+  }
+}
+
 if (systems.length) {
   if (!openSystem()) {
     const agent = navigator.userAgent;
     const linux = /Linux|X11/.test(agent) && !/Android/.test(agent);
     const found = /Windows/.test(agent) ? "windows" : linux ? "linux" : "macos";
-    document.getElementById(`os-${found}`).checked = true;
+    const input = document.getElementById(`os-${savedSystem()}`) ?? document.getElementById(`os-${found}`);
+    input.checked = true;
   }
   addEventListener("hashchange", openSystem);
   for (const input of systems) {
-    input.addEventListener("change", () => history.replaceState(null, "", `#install-${nameOf(input)}`));
+    input.addEventListener("change", () => {
+      savedSystem(nameOf(input));
+      history.replaceState(null, "", `#install-${nameOf(input)}`);
+    });
   }
 }
 

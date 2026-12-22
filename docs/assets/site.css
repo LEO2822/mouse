@@ -582,6 +582,7 @@ kbd {
 
 .wrap code {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .code.has-copy code {
@@ -728,6 +729,23 @@ kbd {
 .installer:has(#os-linux:checked) .os-panel:not(#install-linux),
 .installer:has(#os-windows:checked) .os-panel:not(#install-windows) {
   display: none;
+}
+
+/* Launch steps follow the open system. Without :has() both show, each with its label. */
+main:has(#os-windows:checked) .on-unix,
+main:has(#os-macos:checked) .on-windows,
+main:has(#os-linux:checked) .on-windows {
+  display: none;
+}
+
+.label {
+  margin-bottom: 6px;
+  color: var(--soft);
+  font-size: 0.9375rem;
+}
+
+.on-unix + .on-windows {
+  margin-top: 12px;
 }
 
 .screen {

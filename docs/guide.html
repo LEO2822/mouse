@@ -35,7 +35,7 @@
 <main id="main" class="manual">
 <div class="page-title">
 <h1>User guide</h1>
-<p>New to Mouse? <a href="index.html#install">Install it</a> and <a href="index.html#first-task">run a first task</a>.</p>
+<p>New to Mouse? <a href="index.html#install">Install it</a> and <a href="index.html#first-task">run a first task</a>. Examples here use <code>mouse</code>. If macOS or Linux cannot find it, type <code>~/.local/bin/mouse</code>.</p>
 </div>
 <nav class="toc" aria-label="On this page">
 <button class="toc-button" type="button" popovertarget="toc">On this page</button>
@@ -63,7 +63,7 @@
 <tbody>
 <tr><th scope="row"><kbd>Enter</kbd></th><td>Send a prompt, redirect an active task or choose a menu item</td></tr>
 <tr><th scope="row"><kbd>Ctrl+T</kbd></th><td>Queue a separate task while Mouse works</td></tr>
-<tr><th scope="row"><kbd>Alt+Enter</kbd></th><td>Insert a new line</td></tr>
+<tr><th scope="row"><kbd>Alt+Enter</kbd> or <kbd>Ctrl+J</kbd></th><td>Insert a new line</td></tr>
 <tr><th scope="row"><kbd>Ctrl+G</kbd></th><td>With an empty prompt, take back the last queued prompt</td></tr>
 <tr><th scope="row"><kbd>Esc</kbd> twice</th><td>Stop an active turn. Press both within 1.5 seconds. Your next draft stays.</td></tr>
 <tr><th scope="row"><kbd>Ctrl+C</kbd></th><td>Stop a turn, or exit when idle</td></tr>
@@ -105,6 +105,7 @@
 </tbody>
 </table>
 <p>Mouse keeps your last 100 prompts in memory. From an empty prompt, press <kbd>↑</kbd> to recall one.</p>
+<p>On a Mac, <kbd>Alt</kbd> is the Option key. Some terminals keep <kbd>Alt+Enter</kbd> for themselves. Use <kbd>Ctrl+J</kbd> there.</p>
 </section>
 
 <section id="steering">
@@ -134,6 +135,7 @@
 <li>Attach up to eight UTF-8 text files. Each can be 64 KiB, and all of them together 96 KiB.</li>
 <li>Mouse reads the files when you send or queue the prompt. Your provider receives the contents.</li>
 <li>Mouse skips hidden paths, symlinks, Git-ignored files, common build folders and some common secret filenames.</li>
+<li>In a Git project, the file list needs Git. The Windows installer includes it.</li>
 <li>If one file fails a check, Mouse keeps your draft and sends nothing.</li>
 <li>To write a name without attaching it, use <code>@@name</code>.</li>
 </ul>
@@ -172,7 +174,7 @@
 <p>Type <code>/mode</code> to switch. Mouse starts in Restricted.</p>
 <dl class="modes">
 <div><dt>Restricted</dt><dd>You review every command. An approved command runs once, as your user.</dd></div>
-<div><dt>Auto</dt><dd>On macOS, commands run in a read-only sandbox first. It limits writes and network access. If a command needs more, Mouse can ask to run all of it again outside the sandbox. Without a sandbox, Mouse asks first.</dd></div>
+<div><dt>Auto</dt><dd>On macOS, commands run in a read-only sandbox first. It limits writes and network access. If a command needs more, Mouse can ask to run all of it again outside the sandbox. On Linux and Windows, Mouse asks before each command.</dd></div>
 <div><dt>Full access</dt><dd>Commands run as your user and Mouse does not ask. This mode ends when you restart Mouse.</dd></div>
 </dl>
 <p class="note">Use Restricted in sensitive folders. An approved command can reach files outside the project.</p>
@@ -183,12 +185,13 @@
 <h2>How commands run</h2>
 <ul>
 <li>Each command gets a new Bash shell in the folder where you opened Mouse.</li>
+<li>macOS and Linux use <code>/bin/bash</code>. Windows uses the Bash that comes with the installer. If it is missing, run the install command again.</li>
 <li>A command stops after two minutes.</li>
 <li><code>pipefail</code> is on. A command can fail if any part of a pipeline fails.</li>
 <li>A turn stops at 16 model requests or 32 commands, when more work would pass the limit.</li>
 </ul>
 <p>Set other limits when you start Mouse.</p>
-<pre class="code"><code>./mouse --max-steps 64 --max-commands 128</code></pre>
+<pre class="code"><code>mouse --max-steps 64 --max-commands 128</code></pre>
 <h3 id="parallel-reads">Parallel reads</h3>
 <p>In Auto with the macOS sandbox or in Full access, Mouse runs up to four independent reads at once. Results return in the order the model asked for them.</p>
 <p class="note">The model decides which commands are independent reads. In Full access, that label does not prevent writes.</p>
@@ -212,12 +215,13 @@
 <section id="unattended">
 <h2>Unattended runs</h2>
 <p>Open Mouse once to choose a provider, model and effort. Then pipe in one prompt per run.</p>
-<pre class="code"><code>printf '%s\n' 'Describe this project' |
-  ./mouse --run --timeout 5m --max-steps 24 --max-commands 48</code></pre>
+<pre class="code"><code>echo 'Describe this project' |
+  mouse --run --timeout 5m --max-steps 24 --max-commands 48</code></pre>
+<p>This works in Bash, Zsh and PowerShell.</p>
 <ul>
 <li>Each run starts fresh, ignores file mentions and saves no session.</li>
 <li>The default timeout is 10 minutes after input closes.</li>
-<li>Mouse uses Auto mode. It stops if a command needs approval, so without a sandbox any command stops it.</li>
+<li>Mouse uses Auto mode. It stops if a command needs approval. On Linux and Windows, every command does.</li>
 <li>After setup, stdout has one JSON object with the reply or error, the model, tokens and time.</li>
 <li>An error exits with a nonzero code. Zero means the turn finished. Check the work yourself.</li>
 </ul>
@@ -231,20 +235,24 @@
 <tbody>
 <tr><th scope="row">macOS folder</th><td><code>~/Library/Application Support/mouse</code></td></tr>
 <tr><th scope="row">Linux folder</th><td><code>mouse</code> in your user configuration folder, usually <code>~/.config/mouse</code></td></tr>
+<tr><th scope="row">Windows folder</th><td><code>%AppData%\mouse</code></td></tr>
 <tr><th scope="row"><code>config.json</code></th><td>Your settings.</td></tr>
 <tr><th scope="row"><code>account.enc</code></th><td>Your ChatGPT session, encrypted.</td></tr>
 <tr><th scope="row"><code>sessions/</code></th><td>Prompts, replies, commands and output in plain text.</td></tr>
-<tr><th scope="row">System keyring</th><td>Your OpenRouter key, and the key that decrypts the ChatGPT session.</td></tr>
+<tr><th scope="row">System keyring</th><td>Keychain on macOS, a desktop keyring on Linux or Credential Manager on Windows. It holds your OpenRouter key and the key that decrypts the ChatGPT session.</td></tr>
 </tbody>
 </table>
-<p>If <code>OPENROUTER_API_KEY</code> is set, Mouse uses it before the saved key.</p>
 <p>Switching providers starts a new session. Switching models within a provider keeps the conversation.</p>
 <p class="note">Session files can contain secrets from command output. Check them before you share them.</p>
+<h3 id="environment-key">Use a key without a keyring</h3>
+<p>If <code>OPENROUTER_API_KEY</code> is set, Mouse uses it before the saved key. On macOS or Linux, run this in Bash or Zsh. Paste your key and press <kbd>Enter</kbd>. The key stays hidden and out of your shell history.</p>
+<pre class="code wrap"><code>read -rs OPENROUTER_API_KEY &amp;&amp; export OPENROUTER_API_KEY</code></pre>
+<p>Then open Mouse in the same terminal. The key lasts until you close it. ChatGPT sign-in always needs a keyring.</p>
 </section>
 
 <section id="source-checks">
 <h2>Check the source</h2>
-<p>Run these from the Mouse folder. The first command prints nothing when the formatting is correct.</p>
+<p>You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. Run these from a <a href="https://github.com/LEO2822/mouse">copy of the repository</a>. The first command prints nothing when the formatting is correct.</p>
 <pre class="code"><code>gofmt -l .
 go vet ./...
 go test -race ./...

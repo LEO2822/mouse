@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mouse: a coding agent with one tool, Bash</title>
-<meta name="description" content="Mouse is a terminal coding agent. It finds files, edits code and runs tests with shell commands. Install it, connect a model and start a first task.">
+<meta name="description" content="Mouse is a terminal coding agent for macOS, Linux and Windows. It finds files, edits code and runs tests with shell commands.">
 <meta name="theme-color" content="#ffffff">
 <meta property="og:title" content="Mouse: a coding agent with one tool, Bash">
-<meta property="og:description" content="Mouse is a terminal coding agent. It finds files, edits code and runs tests with shell commands. Install it, connect a model and start a first task.">
+<meta property="og:description" content="Mouse is a terminal coding agent for macOS, Linux and Windows. It finds files, edits code and runs tests with shell commands.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://leo2822.github.io/mouse/assets/social.png">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -37,7 +37,7 @@
 <section class="hero">
 <h1>A coding agent with one tool: Bash</h1>
 <div class="intro">
-<p>Mouse runs in your terminal. The model finds files, edits code and runs tests with shell commands. By default, you review every command first.</p>
+<p>Mouse runs in your terminal on macOS, Linux and Windows. The model finds files, edits code and runs tests with shell commands. By default, you review every command first.</p>
 <p class="actions"><a class="button" href="#install">Install Mouse</a><a class="button quiet" href="guide.html">Read the guide</a></p>
 </div>
 <div class="turn">
@@ -103,11 +103,11 @@
 
 <!-- install:start
 Everything about installing lives between these markers. To add an OS, add a radio and
-a .os-panel with a matching id, then extend the :has() list in assets/site.css. -->
+a .os-panel with a matching id, then extend the :has() lists in assets/site.css. -->
 <section class="split" id="install">
 <div class="lead">
 <h2>Install</h2>
-<p>Mouse builds from source into one program. You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>.</p>
+<p>One command installs Mouse. It supports x64 and ARM64 computers, and you do not need Go.</p>
 </div>
 <div class="installer">
 <fieldset class="switch">
@@ -120,48 +120,51 @@ a .os-panel with a matching id, then extend the :has() list in assets/site.css. 
 <div class="os-panel" id="install-macos">
 <h3>macOS</h3>
 <ol class="steps">
-<li><p>Get the code and build it.</p>
-<pre class="code"><code>git clone https://github.com/LEO2822/mouse ~/mouse
-cd ~/mouse
-go build -trimpath -ldflags="-s -w" -o mouse .</code></pre></li>
-<li><p>Check that it runs. This prints the version.</p>
-<pre class="code"><code>~/mouse/mouse --version</code></pre></li>
+<li><p>Run this in Terminal.</p>
+<pre class="code wrap"><code>curl -fsSL https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.sh | sh</code></pre></li>
+<li><p>Check the version.</p>
+<pre class="code wrap"><code>~/.local/bin/mouse --version</code></pre></li>
 </ol>
-<p class="note">macOS also has Auto mode, which can run commands in a read-only sandbox. <a href="guide.html#permissions">Compare the modes</a></p>
+<dl class="facts">
+<div><dt>Location</dt><dd><code>~/.local/bin/mouse</code>. The installer needs no sudo and does not change your shell profile.</dd></div>
+<div><dt>Short name</dt><dd>If <code>~/.local/bin</code> is on your <code>PATH</code>, type <code>mouse</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
 </div>
 
 <div class="os-panel" id="install-linux">
 <h3>Linux</h3>
 <ol class="steps">
-<li><p>Check that you have Bash at <code>/bin/bash</code>, a desktop keyring and a browser. The keyring stores your sign-in.</p></li>
-<li><p>Get the code and build it.</p>
-<pre class="code"><code>git clone https://github.com/LEO2822/mouse ~/mouse
-cd ~/mouse
-go build -trimpath -ldflags="-s -w" -o mouse .</code></pre></li>
-<li><p>Check that it runs. This prints the version.</p>
-<pre class="code"><code>~/mouse/mouse --version</code></pre></li>
+<li><p>Run this in a terminal.</p>
+<pre class="code wrap"><code>curl -fsSL https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.sh | sh</code></pre></li>
+<li><p>Check the version.</p>
+<pre class="code wrap"><code>~/.local/bin/mouse --version</code></pre></li>
 </ol>
-<p class="note">Linux has no sandbox. In Auto mode, Mouse asks before each command.</p>
+<dl class="facts">
+<div><dt>You need</dt><dd>Bash at <code>/bin/bash</code>. To sign in, you also need a desktop keyring and a browser.</dd></div>
+<div><dt>No keyring?</dt><dd>Set your OpenRouter key as an <a href="guide.html#environment-key">environment variable</a>.</dd></div>
+<div><dt>Location</dt><dd><code>~/.local/bin/mouse</code>. The installer needs no sudo and does not change your shell profile.</dd></div>
+<div><dt>Short name</dt><dd>If <code>~/.local/bin</code> is on your <code>PATH</code>, type <code>mouse</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
 </div>
 
 <div class="os-panel" id="install-windows">
 <h3>Windows</h3>
-<p>Mouse needs Bash and does not build for Windows yet. Use it inside Windows Subsystem for Linux (WSL).</p>
 <ol class="steps">
-<li><p>Open PowerShell as administrator and install WSL. Restart if Windows asks.</p>
-<pre class="code"><code>wsl --install</code></pre></li>
-<li><p>Open Ubuntu from the Start menu. Install Git and <a href="https://go.dev/doc/install">Go for Linux</a> there.</p></li>
-<li><p>In Ubuntu, get the code and build it.</p>
-<pre class="code"><code>git clone https://github.com/LEO2822/mouse ~/mouse
-cd ~/mouse
-go build -trimpath -ldflags="-s -w" -o mouse .</code></pre></li>
-<li><p>WSL often has no desktop keyring. If so, set your OpenRouter key for this shell. The key stays hidden while you paste it.</p>
-<pre class="code"><code>read -rs OPENROUTER_API_KEY &amp;&amp; export OPENROUTER_API_KEY</code></pre></li>
-<li><p>Check that it runs. This prints the version.</p>
-<pre class="code"><code>~/mouse/mouse --version</code></pre></li>
+<li><p>Run this in PowerShell.</p>
+<pre class="code wrap"><code>irm https://github.com/LEO2822/mouse/<wbr>releases/latest/<wbr>download/<wbr>install.ps1 | iex</code></pre></li>
+<li><p>Close the terminal and open it again. Then check the version.</p>
+<pre class="code wrap"><code>mouse --version</code></pre></li>
 </ol>
-<p class="note">ChatGPT sign-in needs a keyring and a browser inside WSL. <a href="https://learn.microsoft.com/windows/wsl/install">WSL install help</a></p>
+<dl class="facts">
+<div><dt>Bash included</dt><dd>The installer downloads its own copy of Portable Git for Windows, which has Bash, and checks its SHA-256. You do not need WSL or a separate Git install.</dd></div>
+<div><dt>Location</dt><dd><code>%LOCALAPPDATA%\Programs\Mouse</code>. The installer adds this folder to your user <code>PATH</code>.</dd></div>
+<div><dt>Update</dt><dd>Run the install command again.</dd></div>
+</dl>
 </div>
+
+<p class="note">The command downloads a script and runs it. You can <a href="https://github.com/LEO2822/mouse/releases/latest">review the scripts, downloads and SHA256SUMS</a> first.</p>
 </div>
 </section>
 <!-- install:end -->
@@ -173,9 +176,17 @@ go build -trimpath -ldflags="-s -w" -o mouse .</code></pre></li>
 </div>
 <div>
 <ol class="steps">
-<li><p>Open Mouse from your project folder. Every command starts there.</p>
+<li><p>Open Mouse from your project folder. Replace <code>my-project</code> with your folder.</p>
+<div class="on-unix">
+<p class="label">macOS and Linux</p>
 <pre class="code"><code>cd ~/my-project
-~/mouse/mouse</code></pre></li>
+~/.local/bin/mouse</code></pre>
+</div>
+<div class="on-windows">
+<p class="label">Windows PowerShell</p>
+<pre class="code"><code>cd ~\my-project
+mouse</code></pre>
+</div></li>
 <li><p>Choose <b>OpenRouter</b> and paste an API key. Or choose <b>Continue with ChatGPT</b> and sign in with an <a href="https://developers.openai.com/siwc/token-sharing-open-source">eligible plan</a>.</p></li>
 <li><p>Type to filter the models. Press <kbd>Enter</kbd> to pick one.</p></li>
 <li><p>Send a prompt.</p>
@@ -194,13 +205,15 @@ go build -trimpath -ldflags="-s -w" -o mouse .</code></pre></li>
 <section class="split" id="demo">
 <div class="lead">
 <h2>Try it without an account</h2>
-<p>The demo uses the real interface with scripted replies. It calls no model.</p>
+<p>The demo uses the real interface with scripted replies. It calls no model and is not part of the installed program.</p>
 </div>
 <div>
-<p>Run this from the folder where you cloned Mouse. It needs Go.</p>
-<pre class="code"><code>go test -c -o ./dist/mouse-demo ./internal/ui
+<p>You build the demo from source. You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. These commands are for macOS and Linux.</p>
+<pre class="code"><code>git clone https://github.com/LEO2822/mouse
+cd mouse
+go test -c -o ./dist/mouse-demo ./internal/ui
 MOUSE_TEST_TERMINAL=1 ./dist/mouse-demo -test.run '^TestLive$'</code></pre>
-<p>Choose <b>OpenRouter</b>, then <b>sample/beta</b>. Then send one of these words.</p>
+<p>Choose <b>OpenRouter</b>, then <b>sample/beta</b>. Then send one of these words. The <a href="https://github.com/LEO2822/mouse#try-the-demo">README</a> has the same steps.</p>
 <table class="pairs">
 <thead><tr><th scope="col">Send</th><th scope="col">What you see</th></tr></thead>
 <tbody>
