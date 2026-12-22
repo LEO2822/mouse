@@ -1,44 +1,108 @@
 # Mouse
 
-A terminal coding assistant written in Go. Bash is its only tool.
+Mouse is a terminal coding agent written in Go. The model gets **one tool, Bash**. It uses shell commands to find files, edit code, and run tests.
 
-[User guide](docs/usage.md) · [Unattended runs](docs/usage.md#unattended-runs) · [Local benchmark](docs/harness-benchmark.md)
+[Try the demo](#try-the-demo) · [Build Mouse](#start) · [How it works](#how-a-turn-works) · [User guide](docs/usage.md)
+
+## Can one tool match twelve?
+
+A shorter tool list could save tokens on each request. Would the model need more calls to finish the job?
+
+All three agents scored 30/30 across three rounds of ten small Python tasks.
+**Mouse made the fewest model calls.** It used 91% fewer tokens than Codex and 92% fewer than Claude Code.
+
+| Agent | Tools offered | Passed | Model calls | Total tokens | Median time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Mouse** | **1** | **30/30** | **101** | **106,691** | **13.45 s** |
+| Codex | 12 | 30/30 | 150 | 1,208,944 | 30.22 s |
+| Claude Code | 12 | 30/30 | 131 | 1,300,978 | 16.52 s |
+
+Most of the difference came from the input. Mouse averaged **941 input tokens per call**, compared with 7,928 for Codex and 9,857 for Claude Code. These counts include cached input.
+
+All three used `gpt-6.3-astra` at medium effort. Claude Code used an experimental adapter.
+Each agent managed its own instructions and conversation history. The test cannot isolate the effect of tool count.
+
+<details>
+<summary>How the December 22, 2026 rerun worked</summary>
+
+- Each agent ran each task three times. The order rotated so every agent went first once per task.
+- Apple Container started a fresh virtual machine for each attempt. A separate virtual machine checked the solution against 32 hidden inputs. All 90 solutions also passed 32 extra cases each.
+- The timer includes model requests and excludes setup and grading.
+- Two earlier runs stopped on service errors. A temporary recovery rule restarted three interrupted attempts with the same inputs. Every graded result counted.
+- The table covers scored attempts. The CSV lists extra calls and known tokens from interruptions separately. Three calls lacked usage data. The standard runner stops on a service error.
+
+This run used Mouse [`5e4564d`](https://github.com/LEO2822/mouse/tree/5e4564daa9cb146631bc4b9401a89c1df23b8b2f). The interactive article covers the earlier December 20 run.
+
+</details>
+
+[Inspect the 90 results](docs/benchmark-2026-12-22.csv) · [Run the benchmark](docs/harness-benchmark.md) · [Read the original experiment](https://leo2822.github.io/mouse-benchmark/)
+
+## Try the demo
+
+The demo uses scripted replies and needs no account. Run it from the repository root with Go 1.27.5 or newer.
+
+```sh
+go test -c -o ./dist/mouse-demo ./internal/ui
+MOUSE_TEST_TERMINAL=1 ./dist/mouse-demo -test.run '^TestLive$'
+```
+
+1. Choose **OpenRouter**, then **sample/beta**.
+2. Type `tool` and press Enter. Mouse asks for permission.
+
+   ```text
+   Run outside the sandbox?
+   "sleep 2"
+   ctrl+y allow once    n deny    esc twice to stop
+   ```
+
+3. Press **n** to deny the command. Mouse shows `Denied sleep 2`.
+4. Try `markdown` for a streamed reply or `retry` for a simulated outage. Type `/quit` to exit.
+
+Send `burst` to see a longer reply. For syntax highlighting, choose a level with `/effort` and send `highlight`.
 
 ## Start
 
-From the Mouse folder on macOS, run `./mouse`. To build from source, use Go 1.27.5 or newer.
+Build Mouse from the repository root on macOS with Go 1.27.5 or newer.
 
 ```sh
 go build -trimpath -ldflags="-s -w" -o mouse .
 ./mouse
 ```
 
-Run the executable from the project you want to work on. Each Bash command starts in that directory.
+1. Choose **OpenRouter** and enter an API key, or select **Continue with ChatGPT** and sign in.
+2. Choose a model. Type to filter the list and press Enter to select it.
+3. Try `Trace how Mouse handles a failed Bash command. Read the code without changing it.`
 
-1. Select **OpenRouter** or **Continue with ChatGPT**.
-2. Paste a key into the masked field or complete the browser sign-in.
-3. Type to filter models. Press ↑ or ↓ to select one, then Enter.
-4. Try “Use Bash to show the working directory.”
+To work on another project, launch the binary from that project's folder. Each Bash command starts in that folder.
 
-OpenRouter also reads `OPENROUTER_API_KEY`. This takes priority over the saved key.
-ChatGPT requires an eligible account with plan usage enabled. [Check availability](https://developers.openai.com/siwc/token-sharing-open-source).
+On first launch, Mouse uses **Restricted** mode and asks you to review each command. Approved commands run with your permissions and can access files outside the project.
+
+OpenRouter checks `OPENROUTER_API_KEY` before the saved key. ChatGPT requires an [eligible plan with access enabled](https://developers.openai.com/siwc/token-sharing-open-source).
+
+[Permissions](docs/usage.md#bash-permissions) · [Unattended runs](docs/usage.md#unattended-runs) · [Local data and Linux requirements](docs/usage.md#local-data)
 
 ## How a turn works
 
 ```text
-Your prompt  ->  model  ->  reply
-                   |  ^
-           command |  | result
-                   v  |
-               permission check
-                   |
-                  Bash
+            +--------------- output and exit status ---------------+
+            v                                                      |
+Prompt -> Mouse -> Model -- command --> Permission check -> Bash --+
+                     |
+                     +--> Reply
 ```
 
-In Restricted mode, the default, Mouse asks before each command. An approved command runs with your user permissions.
-Check the [permission modes](docs/usage.md#bash-permissions) before you give Mouse access to sensitive files.
+The [agent loop](internal/agent/loop.go) sends one model request at a time.
+The [command scheduler](internal/agent/batch.go) can run up to four independent reads together and returns results in request order.
 
-The [user guide](docs/usage.md) covers keyboard shortcuts, [saved command output](docs/usage.md#saved-command-output), and [local data](docs/usage.md#local-data).
+### When a command can run only once
+
+In a separate test, a command printed a 49,000-byte shipping manifest and deleted its input.
+The preview left out the row for parcel `PK-0523`. Mouse searched the saved log with Bash and found the route without repeating the command.
+
+For output larger than 32 KiB and up to 1 MiB, Mouse [saves a copy](internal/agent/logs.go) until the turn ends.
+The model sees the first and last 1 KiB and can search the rest with Bash. None of the ten benchmark tasks triggered this feature.
+
+[Saved output and limits](docs/usage.md#saved-command-output) · [Redirect a running task](docs/usage.md#steering) · [Keyboard shortcuts](docs/usage.md#working-in-the-terminal)
 
 ## Verify
 
@@ -46,15 +110,10 @@ The [user guide](docs/usage.md) covers keyboard shortcuts, [saved command output
 gofmt -l .
 go vet ./...
 go test -race ./...
+go build ./...
 ```
 
 The sign-in test uses a local callback and simulated credentials. The isolation test uses temporary files.
-For an interactive test with simulated replies, run the test binary in your terminal.
+The [saved log test](internal/agent/logs_test.go) checks that Bash can retrieve an error missing from the preview.
 
-```sh
-go test -c -o ./dist/mouse-ui.test ./internal/ui
-MOUSE_TEST_TERMINAL=1 ./dist/mouse-ui.test -test.run '^TestLive$'
-```
-
-Choose `sample/beta`, set an effort, then send `highlight` to check code colors and the submitted effort.
-Try `tool` to request a two-second sleep, `retry` to simulate a temporary outage, `markdown` for a slow table, or `burst` for one large chunk of Markdown.
+[Startup, memory, and parallel read measurements](docs/benchmarks.md)
