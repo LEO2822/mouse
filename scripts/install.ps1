@@ -26,6 +26,18 @@
             throw "Checksum mismatch for $url. The download was not installed."
         }
     }
+    function Move-InstallFolder($from, $to) {
+        # Windows can hold a new executable briefly after the version check exits.
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                [IO.Directory]::Move($from, $to)
+                return
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                if ($attempt -ge 20 -or (Test-Path -LiteralPath $to) -or !(Test-Path -LiteralPath $from)) { throw }
+                Start-Sleep -Milliseconds 250
+            }
+        }
+    }
 
     $parent = Join-Path $env:LOCALAPPDATA 'Programs'
     $target = Join-Path $parent 'Mouse'
@@ -51,17 +63,17 @@
         Get-VerifiedFile $gitUrl "$work\PortableGit.7z.exe" $gitHash
         $unpack = Start-Process -FilePath "$work\PortableGit.7z.exe" -WorkingDirectory $work -ArgumentList '-y -gm2' -Wait -PassThru
         if ($unpack.ExitCode -ne 0) { throw 'Could not extract the Bash runtime.' }
-        [IO.Directory]::Move("$work\PortableGit", "$stage\runtime")
+        Move-InstallFolder "$work\PortableGit" "$stage\runtime"
         if (!(Test-Path -LiteralPath "$stage\runtime\cmd\git.exe" -PathType Leaf)) { throw 'Missing Git runtime.' }
         $bashVersion = & "$stage\runtime\usr\bin\bash.exe" --noprofile --norc --version
         if ($LASTEXITCODE -ne 0 -or !($bashVersion -match 'GNU bash')) { throw 'Bash failed to start.' }
         if ((& "$stage\mouse.exe" --version) -ne "mouse $version") { throw 'Mouse failed the version check.' }
         Set-Content -LiteralPath "$stage\$marker" -Value $appHash -Encoding Ascii
-        if ($updating) { [IO.Directory]::Move($target, $old) }
+        if ($updating) { Move-InstallFolder $target $old }
         try {
-            [IO.Directory]::Move($stage, $target)
+            Move-InstallFolder $stage $target
         } catch {
-            if (Test-Path -LiteralPath $old) { [IO.Directory]::Move($old, $target) }
+            if (Test-Path -LiteralPath $old) { Move-InstallFolder $old $target }
             throw
         }
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

@@ -47,7 +47,7 @@ if (@([Environment]::GetEnvironmentVariable('Path', 'User').Split(';') | Where-O
 if ($LASTEXITCODE -ne 0) { throw 'Private Git failed' }
 go test -c -o "$installed\shell.test.exe" ./internal/agent
 if ($LASTEXITCODE -ne 0) { throw 'Could not build shell checks' }
-& "$installed\shell.test.exe" -test.run 'Test(Bash|ShellEnvironment|ReadSavedLog)' -test.v
+& "$installed\shell.test.exe" '-test.run' 'Test(Bash|ShellEnvironment|ReadSavedLog)' '-test.v'
 if ($LASTEXITCODE -ne 0) { throw 'Private Bash checks failed' }
 try {
     Invoke-Expression $installer
