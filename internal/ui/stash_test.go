@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestStashStorage(t *testing.T) {
 		t.Fatal(s)
 	}
 	info, err := os.Stat(filepath.Join(s.dir, s.items[0].name))
-	if err != nil || info.Mode().Perm()&0077 != 0 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		t.Fatal(info, err)
 	}
 	if err := s.remove(); err != nil {
