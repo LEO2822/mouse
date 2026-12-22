@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mouse benchmarks: results and limits</title>
+<meta name="description" content="Measured results for Mouse, Codex and Claude Code on ten small Python tasks, with the method, limits and raw data.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:title" content="Mouse benchmarks: results and limits">
+<meta property="og:description" content="Measured results for Mouse, Codex and Claude Code on ten small Python tasks, with the method, limits and raw data.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://leo2822.github.io/mouse/assets/social.png">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/spline-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+<div class="bar">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<nav aria-label="Main">
+<button class="menu-button" type="button" popovertarget="menu">Menu</button>
+<ul class="menu" id="menu" popover>
+<li><a href="index.html#install">Install</a></li>
+<li><a href="index.html#first-task">Get started</a></li>
+<li><a href="guide.html">Guide</a></li>
+<li><a href="benchmarks.html" aria-current="page">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<main id="main">
+<div class="page-title">
+<h1>Benchmarks</h1>
+<p>Measured on December 22, 2026. The <a href="https://github.com/LEO2822/mouse/blob/main/docs/benchmark-2026-12-22.csv">90 results</a> are in the repository.</p>
+</div>
+
+<section class="split full" id="results">
+<div class="lead"><h2>Results</h2>
+<p>Mouse made the fewest model calls. It used 91% fewer tokens than Codex and 92% fewer than Claude Code.</p></div>
+<div>
+<div class="scroll" role="region" aria-labelledby="cap-results" tabindex="0">
+<table class="data">
+<caption id="cap-results">Ten Python tasks, three rounds, 30 attempts per agent</caption>
+<thead><tr><th scope="col">Agent</th><th scope="col">Tools</th><th scope="col">Passed</th><th scope="col">Model calls</th><th scope="col">Total tokens</th><th scope="col">Input per call</th><th scope="col">Median time</th></tr></thead>
+<tbody>
+<tr><th scope="row">Mouse</th><td>1</td><td>30/30</td><td>101</td><td>106,691</td><td>941</td><td>13.45 s</td></tr>
+<tr><th scope="row">Codex</th><td>12</td><td>30/30</td><td>150</td><td>1,208,944</td><td>7,928</td><td>30.22 s</td></tr>
+<tr><th scope="row">Claude Code</th><td>12</td><td>30/30</td><td>131</td><td>1,300,978</td><td>9,857</td><td>16.52 s</td></tr>
+</tbody>
+</table>
+</div>
+<p>Token counts include cached input. Most of the difference came from the input sent with each call.</p>
+</div>
+</section>
+
+<section class="split" id="limits">
+<div class="lead"><h2>What this does not show</h2></div>
+<ul class="prose">
+<li>The tasks are single Python functions. They say little about debugging large projects.</li>
+<li>Each agent used its own instructions and history. The test cannot isolate the effect of tool count.</li>
+<li>All three used <code>gpt-6.3-astra</code> at medium effort. Claude Code ran through an experimental adapter, so this is not its usual model.</li>
+<li>Two earlier runs stopped on service errors. A temporary rule restarted three interrupted attempts with the same inputs. Every graded result counted.</li>
+<li>The table covers scored attempts only. The CSV lists extra calls from interruptions separately. Three of those calls have no usage data.</li>
+<li>None of the ten tasks used saved logs.</li>
+</ul>
+</section>
+
+<section class="split" id="method">
+<div class="lead"><h2>How it ran</h2></div>
+<ul class="prose">
+<li>Each attempt started in a new virtual machine with no real API key.</li>
+<li>A second virtual machine checked the answer against 32 hidden inputs. All 90 solutions also passed 32 extra cases.</li>
+<li>The order rotated, so each agent went first once per task.</li>
+<li>The timer includes model requests. It excludes setup and grading.</li>
+<li>The run used Mouse at commit <a href="https://github.com/LEO2822/mouse/tree/c24b7049c9f9b69c1bed8aab81b011d0a0d70fcf"><code>c24b704</code></a>.</li>
+</ul>
+</section>
+
+<section class="split" id="run-it">
+<div class="lead"><h2>Run it yourself</h2>
+<p>You need an Apple silicon Mac with macOS 26 or later, Apple Container, Go and Bun.</p></div>
+<div>
+<p>From the Mouse folder, set up and run the offline checks. They use scripted replies and make no paid calls.</p>
+<pre class="code"><code>container system start --enable-kernel-install
+scripts/prepare-benchmark.sh</code></pre>
+<p>To compare live, sign in with ChatGPT in Mouse and pick a model. The first command below is a short pilot. The second is the full run.</p>
+<pre class="code"><code>./dist/mousebench --live
+./dist/mousebench --live --full</code></pre>
+<p class="note">Live runs use your plan allowance. The full run allows up to 1,440 model requests.</p>
+<p><a href="https://github.com/LEO2822/mouse/blob/main/docs/harness-benchmark.md">Read the full method and scoring rules</a></p>
+</div>
+</section>
+
+<section class="split" id="startup">
+<div class="lead"><h2>Startup and memory</h2>
+<p>Medians of 11 launches on one Apple silicon Mac. The apps do different setup work.</p></div>
+<div>
+<div class="scroll" role="region" aria-labelledby="cap-startup" tabindex="0">
+<table class="data">
+<caption id="cap-startup">Launch to the setup screen</caption>
+<thead><tr><th scope="col">Release</th><th scope="col">Setup screen</th><th scope="col">Memory</th><th scope="col">Program size</th></tr></thead>
+<tbody>
+<tr><th scope="row">Mouse 0.1.7</th><td>12.87 ms</td><td>15.61 MiB</td><td>9.74 MiB</td></tr>
+<tr><th scope="row">Mouse 0.1.6</th><td>14.67 ms</td><td>15.59 MiB</td><td>9.71 MiB</td></tr>
+<tr><th scope="row">fx 0.0.21</th><td>331.64 ms</td><td>23.75 MiB</td><td>7.54 MiB</td></tr>
+</tbody>
+</table>
+</div>
+<p>Memory was sampled 250 ms after the setup screen. This test excludes sign-in, model requests and memory use during a conversation.</p>
+</div>
+</section>
+
+<section class="split" id="reads">
+<div class="lead"><h2>Parallel reads</h2>
+<p>Medians of five runs on a 14-core M4 Max, in Auto mode. Model calls are not included.</p></div>
+<div>
+<div class="scroll" role="region" aria-labelledby="cap-reads" tabindex="0">
+<table class="data">
+<caption id="cap-reads">Time in milliseconds</caption>
+<thead><tr><th scope="col">Task</th><th scope="col">One at a time</th><th scope="col">Same calls in parallel</th><th scope="col">Four grouped reads</th></tr></thead>
+<tbody>
+<tr><th scope="row">Scan 4,096 Go files</th><td>1,924.85</td><td>713.49</td><td>548.75</td></tr>
+<tr><th scope="row">Filter 1.2 million log rows</th><td>1,524.74</td><td>438.87</td><td>407.15</td></tr>
+<tr><th scope="row">Add up 48,000 JSON records</th><td>274.51</td><td>76.06</td><td>36.90</td></tr>
+</tbody>
+</table>
+</div>
+<p><a href="https://github.com/LEO2822/mouse/blob/main/docs/benchmarks.md">Read how startup and reads were measured</a></p>
+</div>
+</section>
+
+<section class="split" id="earlier">
+<div class="lead"><h2>Earlier run</h2></div>
+<p><a href="https://leo2822.github.io/mouse-benchmark/">The original experiment</a> is an interactive article about the December 20 run. Its numbers come from that run, not this one.</p>
+</section>
+</main>
+<footer class="site-footer">
+<div class="foot">
+<a class="brand" href="index.html"><svg class="logo" viewBox="0 0 28 22" aria-hidden="true"><path d="M10 11.4L9.6 11.4L9.2 11.3L8.9 11L8.6 10.7L8.4 10.3L8.3 9.8L8.3 9.3L8.5 8.8L8.8 8.4L9.3 8.1L9.9 7.9L10.5 7.8L11.1 8L11.7 8.3L12.2 8.7L12.5 9.4L12.7 10.1L12.7 10.9L12.4 11.6L12 12.4L11.3 12.9L10.5 13.3L9.5 13.4L8.5 13.3L7.6 12.9L6.7 12.2L6.1 11.3L5.7 10.1L5.7 8.9L6 7.7L6.7 6.5L7.6 5.6L8.9 4.9L10.4 4.6L11.9 4.7L13.5 5.2L14.8 6.2L15.9 7.6L16.6 9.3L16.8 11.2L16.5 13.2L15.6 15L14.2 16.6L12.2 17.8L10 18.5H21"/><path class="logo-cursor" d="M22.5 11h4v8h-4z"/></svg>Mouse</a>
+<ul>
+<li><a href="guide.html">Guide</a></li>
+<li><a href="benchmarks.html">Benchmarks</a></li>
+<li><a href="https://github.com/LEO2822/mouse">Source code</a></li>
+<li><a href="https://github.com/LEO2822/mouse/issues">Report a problem</a></li>
+</ul>
+</div>
+</footer>
+</body>
+</html>
