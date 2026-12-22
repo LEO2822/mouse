@@ -1,0 +1,33 @@
+name: Desktop verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the CLI on the host
+        run: go test -count=1 -timeout=3m . ./internal/auth ./internal/agent ./internal/ui ./internal/platform
+      - name: Build without system libraries
+        env:
+          CGO_ENABLED: '0'
+        run: go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w" -o ./mouse${{ runner.os == 'Windows' && '.exe' || '' }} .
+      - name: Check the installed version
+        run: ./mouse${{ runner.os == 'Windows' && '.exe' || '' }} --version
