@@ -248,15 +248,25 @@
 <p>If <code>OPENROUTER_API_KEY</code> is set, Mouse uses it before the saved key. On macOS or Linux, run this in Bash or Zsh. Paste your key and press <kbd>Enter</kbd>. The key stays hidden and out of your shell history.</p>
 <pre class="code wrap"><code>read -rs OPENROUTER_API_KEY &amp;&amp; export OPENROUTER_API_KEY</code></pre>
 <p>Then open Mouse in the same terminal. The key lasts until you close it. ChatGPT sign-in always needs a keyring.</p>
+<h3 id="update">Update or remove Mouse</h3>
+<p>Close Mouse first. To update, run the <a href="index.html#install">install command</a> again. To remove the program, check the folder for your own files first.</p>
+<ul>
+<li>On macOS or Linux, remove <code>~/.local/bin/mouse</code> and <code>~/.local/bin/.mouse.sha256</code>.</li>
+<li>On Windows, remove <code>%LOCALAPPDATA%\Programs\Mouse</code> and its entry in your user <code>PATH</code>. Open a new terminal.</li>
+</ul>
+<p>Your settings, sessions and saved credentials stay on the computer.</p>
 </section>
 
 <section id="source-checks">
 <h2>Check the source</h2>
-<p>You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. Run these from a <a href="https://github.com/LEO2822/mouse">copy of the repository</a>. The first command prints nothing when the formatting is correct.</p>
+<p>You need Git and <a href="https://go.dev/dl/">Go 1.27.5 or newer</a>. Run these from a <a href="https://github.com/LEO2822/mouse">copy of the repository</a> on macOS. The first command prints nothing when the formatting is correct.</p>
 <pre class="code"><code>gofmt -l .
 go vet ./...
 go test -race ./...
 go build ./...</code></pre>
+<p>To check just the CLI on any supported system, run the same tests as the <a href="https://github.com/LEO2822/mouse/actions/workflows/platforms.yml">desktop workflow</a>. A Windows source checkout needs Git for Windows in its usual folder.</p>
+<pre class="code wrap"><code>go test . ./internal/auth ./internal/agent ./internal/ui ./internal/platform
+go build .</code></pre>
 <p>The tests need no account. The sign-in test uses a local callback and simulated credentials.</p>
 <p>The <a href="https://github.com/LEO2822/mouse/blob/main/docs/usage.md">full user guide</a> has every detail in one Markdown file.</p>
 </section>

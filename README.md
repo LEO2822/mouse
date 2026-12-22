@@ -2,7 +2,29 @@
 
 Mouse is a terminal coding agent written in Go. The model gets **one tool, Bash**. It uses shell commands to find files, edit code, and run tests.
 
-[Try the demo](#try-the-demo) · [Build Mouse](#start) · [How it works](#how-a-turn-works) · [User guide](docs/usage.md)
+[Install](#install) · [Try the demo](#try-the-demo) · [Documentation](https://leo2822.github.io/mouse/) · [Benchmarks](https://leo2822.github.io/mouse/benchmarks.html)
+
+## Install
+
+Choose one command for your system. Both installers detect x64 or ARM64 and verify the downloads. You can [review the scripts and checksums](https://github.com/LEO2822/mouse/releases/latest) first.
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://github.com/LEO2822/mouse/releases/latest/download/install.sh | sh
+```
+
+Run `~/.local/bin/mouse` in your project folder. You need `/bin/bash`. The installer leaves your shell profile unchanged.
+
+**Windows PowerShell**
+
+```powershell
+irm https://github.com/LEO2822/mouse/releases/latest/download/install.ps1 | iex
+```
+
+Run `mouse` in your project folder. Setup adds Mouse to your user PATH and installs its own copy of Bash and Git. You do not need WSL.
+
+[Run your first task](#start) · [Read the guide](https://leo2822.github.io/mouse/guide.html) · [Update or remove Mouse](docs/usage.md#update-or-remove-mouse)
 
 ## Can one tool match twelve?
 
@@ -62,24 +84,36 @@ Send `burst` to see a longer reply. For syntax highlighting, choose a level with
 
 ## Start
 
-Build Mouse from the repository root on macOS with Go 1.27.5 or newer.
+After [installation](#install), open Mouse from the project you want to work on. Each Bash command starts in that folder.
+
+<details>
+<summary>Build from source instead</summary>
+
+From the repository root, use Go 1.27.5 or newer. On macOS or Linux, run
 
 ```sh
 go build -trimpath -ldflags="-s -w" -o mouse .
 ./mouse
 ```
 
+On Windows, a source build needs Git for Windows installed in its usual folder. The release installer sets up Bash automatically.
+
+```powershell
+go build -trimpath -ldflags="-s -w" -o mouse.exe .
+.\mouse.exe
+```
+
+</details>
+
 1. Choose **OpenRouter** and enter an API key, or select **Continue with ChatGPT** and sign in.
 2. Choose a model. Type to filter the list and press Enter to select it.
-3. Try `Trace how Mouse handles a failed Bash command. Read the code without changing it.`
-
-To work on another project, launch the binary from that project's folder. Each Bash command starts in that folder.
+3. Try `Explain how this project handles errors. Read the code without changing it.`
 
 On first launch, Mouse uses **Restricted** mode and asks you to review each command. Approved commands run with your permissions and can access files outside the project.
 
 OpenRouter checks `OPENROUTER_API_KEY` before the saved key. ChatGPT requires an [eligible plan with access enabled](https://developers.openai.com/siwc/token-sharing-open-source).
 
-[Permissions](docs/usage.md#bash-permissions) · [Unattended runs](docs/usage.md#unattended-runs) · [Local data and Linux requirements](docs/usage.md#local-data)
+[Permissions](docs/usage.md#bash-permissions) · [Unattended runs](docs/usage.md#unattended-runs) · [Local data](docs/usage.md#local-data)
 
 ## How a turn works
 

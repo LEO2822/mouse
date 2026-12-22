@@ -1,6 +1,8 @@
 # Mouse user guide
 
-[Setup](../README.md#start) · [Shortcuts](#working-in-the-terminal) · [Bash permissions](#bash-permissions) · [Unattended runs](#unattended-runs) · [Local data](#local-data)
+[Install](../README.md#install) · [Shortcuts](#working-in-the-terminal) · [Bash permissions](#bash-permissions) · [Unattended runs](#unattended-runs) · [Local data](#local-data)
+
+Start Mouse from your project folder. The examples below use `mouse`. On macOS and Linux, use `~/.local/bin/mouse` if the short name is unavailable.
 
 ## Working in the terminal
 
@@ -20,7 +22,7 @@ Only one model request runs at a time. Completed lines stay in terminal scrollba
 | Tab | Restore the latest stash from an empty prompt, or complete a file mention |
 | Ctrl+G | With an empty prompt, take the last queued prompt back for editing |
 | @ | Search project files. Use ↑ or ↓ to choose a file and Tab to insert it. |
-| Alt+Enter | Insert a new line |
+| Alt+Enter or Ctrl+J | Insert a new line |
 | ↑ / ↓ | Move between lines, then to the start or end of the draft. Press again to browse older or newer prompts. |
 | Esc twice | Interrupt an active turn within 1.5 seconds, keeping the next draft |
 | Esc | Close a menu or clear an idle draft |
@@ -144,7 +146,7 @@ Each call keeps its own shell, exit status and output. Results return in request
 Bash runs noninteractively with a two-minute timeout and `pipefail` enabled.
 A failed pipeline stage can fail the command even if the final stage succeeds.
 A turn defaults to 16 model requests and 32 executed commands. When either limit blocks more work, Mouse stops the turn.
-Set positive limits for this launch with `./mouse --max-steps 64 --max-commands 128`.
+Set positive limits for this launch with `mouse --max-steps 64 --max-commands 128`.
 
 ### Saved command output
 
@@ -168,7 +170,7 @@ A crash or forced shutdown can leave files behind. Resuming a session does not r
 Select a provider, model, and effort in Mouse first. Pipe one prompt into each run.
 
 ```sh
-printf '%s\n' 'Describe this project' | ./mouse --run --timeout 5m --max-steps 24 --max-commands 48
+echo 'Describe this project' | mouse --run --timeout 5m --max-steps 24 --max-commands 48
 ```
 
 Each run starts fresh, skips file mentions, and saves no session. The default timeout is 10 minutes after input closes.
@@ -181,11 +183,28 @@ A zero exit means the turn finished. Check the actual work separately.
 
 ## Local data
 
-On macOS, Mouse uses `~/Library/Application Support/mouse`.
-On Linux, it uses the user configuration directory under `mouse`. Linux support requires Bash, a desktop keyring and a browser. It has no Auto sandbox.
+| System | Settings and sessions | Bash |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/mouse` | `/bin/bash` |
+| Linux | `$XDG_CONFIG_HOME/mouse` or `~/.config/mouse` | `/bin/bash` |
+| Windows | `%APPDATA%\mouse` | Private Git for Windows runtime beside `mouse.exe` |
+
+Linux and Windows ask for permission in Auto mode. Only macOS has the read-only sandbox.
+On Linux, set `OPENROUTER_API_KEY` in the environment if you have no desktop keyring. Browser sign-in requires a keyring and a browser.
 
 - The system keyring holds the API key and the encryption key for the ChatGPT session.
 - The encrypted session is stored in `account.enc`. Settings live in `config.json`.
 - Local JSONL history in `sessions/` contains prompts, replies, commands and command output in plain text. It can contain secrets.
 - Mouse keeps the newest complete turns that fit within 256 KiB. An oversized turn stays on disk and drops out of model context.
 - Switching providers starts a fresh session. Switching models within a provider keeps the conversation.
+
+## Update or remove Mouse
+
+Close Mouse first. To update, run the [install command](../README.md#install) again.
+
+To uninstall, remove only the files the installer created.
+
+- On macOS or Linux, remove `~/.local/bin/mouse` and `~/.local/bin/.mouse.sha256`.
+- On Windows, remove `%LOCALAPPDATA%\Programs\Mouse` and its entry in your user PATH. Open a new terminal.
+
+Check the folder for your own files first. Removing the program keeps your [local data](#local-data) and saved credentials.
