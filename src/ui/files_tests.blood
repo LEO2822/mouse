@@ -1,0 +1,80 @@
+namespace ui
+
+test "only visible text files of the project can be attached" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-files")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "work")
+        base.make_private_dir(dir)?
+        for (name, data) in [("read me.txt", "hello"), (".env", "secret"), ("private.pem", "key"), ("big", "x".repeat(FILE_BYTES + 1)), ("binary", "a\0b"), ("ignored", "private"), (".gitignore", "ignored\n")] {
+            base.write_private(std.path.join(dir, name), data)?
+        }
+        assert base.run_tool("/bin/ln", ["-s", std.path.join(dir, "read me.txt"), std.path.join(dir, "link")], "")?.code == 0
+        for name in [".env", "../read me.txt", "/etc/passwd", "big", "binary", "link", "private.pem", "./link", "."] {
+            let got = try read_text(dir, name)
+            assert got is .Err(_)
+        }
+        assert read_text(dir, "read me.txt")? == "hello"
+        assert project_files(dir).contains("read me.txt") && project_files(dir).contains("ignored")
+        assert base.run_tool("git", ["init", "-q", dir.clone()], "")?.code == 0
+        assert std.text.join(project_files(dir), "|") == "big|binary|read me.txt"
+    }
+}
+
+test "files in folders are found and read" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-files")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "work")
+        base.make_private_dir(std.path.join(dir, "src"))?
+        base.write_private(std.path.join(dir, "src/with spaces.go"), "package demo")?
+        assert std.text.join(project_files(dir), "|") == "src/with spaces.go"
+        assert read_text(dir, "src/with spaces.go")? == "package demo"
+    }
+}
+
+test "two windows share one stash" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-stash")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let one = Stash.at(t.path(), "project")
+        let two = Stash.at(t.path(), "project")
+        one.save("first")?
+        two.save("line one\n@notes.md")?
+        one.reload()?
+        assert one.items.len() == 2 && one.items[0].text == "line one\n@notes.md"
+        let other = Stash.at(t.path(), "elsewhere")
+        other.reload()?
+        assert other.items.len() == 0
+        let mode = base.run_tool("/bin/ls", ["-l", std.path.join(one.dir, one.items[0].name)], "")?.out
+        assert mode.starts_with("-rw-------")
+        one.remove()?
+        let twice = try two.remove()
+        assert twice is .Err(_)
+        one.reload()?
+        assert one.items.len() == 1 && one.items[0].text == "first"
+    }
+}
+
+test "settings keep their format and never keep full access" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-config")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "config.json")
+        assert Config.load(t.path())?.mode == .Restricted
+        let c = Config { window: 1000, provider: auth.CHAT, model: "fast", mode: .Full }
+        c.set_effort("low")
+        c.save(t.path())?
+        let saved = std.sys.Fs.read_text(path)?
+        assert saved == "{\n  \"Window\": 1000,\n  \"Efforts\": {\n    \"${auth.CHAT}/fast\": \"low\"\n  },\n  \"Provider\": \"${auth.CHAT}\",\n  \"Model\": \"fast\",\n  \"Mode\": \"restricted\",\n  \"Effort\": \"low\"\n}"
+        let back = Config.load(t.path())?
+        assert back.mode == .Restricted && back.model == "fast" && back.provider == auth.CHAT && back.window == 1000 && back.effort_for(auth.CHAT, "fast") == "low"
+        base.write_private(path, "{\"Mode\":\"full access\",\"Provider\":\"OpenRouter\"}")?
+        assert Config.load(t.path())?.mode == .Restricted
+        let none = try saved_provider(auth.test_store(t.path())?)
+        assert none is .Err(_)
+        base.write_private(path, "{")?
+        let bad = try Config.load(t.path())
+        assert bad is .Err(_)
+    }
+}

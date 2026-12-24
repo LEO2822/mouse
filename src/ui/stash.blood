@@ -1,0 +1,111 @@
+namespace ui
+
+const STASH_LIMIT: u64 = 20
+const STASH_BYTES: u64 = 131072
+
+struct Draft {
+    name: str
+    text: str
+    /// When it was saved, in nanoseconds since 1970.
+    saved: i64
+}
+
+/// Drafts that the user put aside in this folder, newest first.
+struct Stash {
+    dir: str
+    items: Vec<Draft> = []
+    open: bool = false
+    pos: u64 = 0
+}
+
+fn Stash.at(root: str, project: str) -> Stash {
+    let key = std.enc.hex_str(std.crypto.sha256(project))[0..24].clone()
+    Stash { dir: std.path.join(std.path.join(root, "stash"), key) }
+}
+
+fn Stash.reload(mut s: Stash) needs { std.sys.Fs } fails { base.Fault } {
+    let found = try std.sys.Fs.list(s.dir)
+    let names: Vec<str> = []
+    match found {
+        .Ok(entries) => {
+            for e in entries {
+                if e.kind is .File && e.name.ends_with(".txt") { names.push(e.name.clone()) }
+            }
+        },
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => {},
+        .Err(e) => fail base.io_fault(e),
+    }
+    names.sort()
+    names.reverse()
+    let items: Vec<Draft> = []
+    for name in names {
+        if items.len() == STASH_LIMIT { break }
+        let path = std.path.join(s.dir, name)
+        // Another window may have taken the draft since the folder was listed.
+        let info = try std.sys.Fs.lstat(path)
+        if info is .Ok(i) {
+            if i.len > STASH_BYTES { continue }
+            if base.read_optional(path)? is .Some(data) { items.push(Draft { name: name.clone(), text: std.text.from_utf8_lossy(data), saved: i.modified.ns }) }
+        }
+    }
+    s.items = items
+    s.pos = 0
+}
+
+fn Stash.save(mut s: Stash, text: str) needs { base.Work } fails { base.Fault } {
+    s.reload()?
+    if s.items.len() >= STASH_LIMIT {
+        s.open = true
+        fail base.message("Stash full · remove a draft first")
+    }
+    base.make_private_dir(s.dir)?
+    let now = std.sys.Clock.wall().ns
+    let stamp = ""
+    stamp.push_u64_pad_start(now.to_u64(), 20, std.text.Char(48))
+    let name = "$stamp-${base.token()?}.txt"
+    base.write_private(std.path.join(s.dir, name), text)?
+    let items: Vec<Draft> = [Draft { name: name, text: text.clone(), saved: now }]
+    items.append_cloned(s.items)
+    s.items = items
+}
+
+/// Deletes the selected draft. It fails when another window already did.
+fn Stash.remove(mut s: Stash) needs { std.sys.Fs } fails { base.Fault } {
+    std.sys.Fs.remove(std.path.join(s.dir, s.items[s.pos].name)) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    let _ = try s.items.remove(s.pos)
+    if s.items.len() == 0 { s.open = false }
+    s.pos = std.num.min(s.pos, std.num.max(s.items.len(), 1) - 1)
+}
+
+/// The start of the draft. The rest can be long.
+priv fn Draft.preview(d: Draft) -> str { if d.text.len() <= 512 { d.text.clone() } else { "${d.text[0..d.text.floor_char_boundary(512)]}…" } }
+
+priv fn Draft.age(d: Draft, now: i64) -> str needs { std.sys.Clock } {
+    let minutes = (now - d.saved) / 60_000_000_000
+    if minutes < 1 { return "just now" }
+    if minutes < 60 { return "${minutes}m ago" }
+    let at = std.time.local(std.time.Timestamp { ns: d.saved }) catch { std.sys.IoError { .. } => std.time.utc(std.time.Timestamp { ns: d.saved }) }
+    "${std.time.month_short(at.date.month)} ${at.date.day.to_u64()} ${std.time.format_time(at.time)[0..5]}"
+}
+
+/// `quiet` leaves out the preview of the newest draft.
+fn Stash.render(s: Stash, quiet: bool, w: u64, h: u64) -> str needs { std.sys.Clock } {
+    let n = s.items.len()
+    let room = inner(w)
+    let label = "Stash $n"
+    if !s.open {
+        if !quiet { label.push(" · tab restore · ${s.items[0].preview()}") }
+        return "  ${DIM.render(clip(label, room))}\n"
+    }
+    let out = "  ${DIM.render(clip("$label · ↑↓ move · enter restore · ctrl+d delete · esc close", room))}\n"
+    let count = std.num.min(std.num.min(5, n), std.num.max(h, 15) - 14)
+    let start = first_row(s.pos, n, count)
+    let now = std.sys.Clock.wall().ns
+    for i in start..start + count {
+        let age = s.items[i].age(now)
+        let name = clip(s.items[i].preview(), std.num.max(room, age.len() + 3) - age.len() - 2)
+        let row = clip("$name  $age", room)
+        out.push(if i == s.pos { "${ACCENT.render("› ")}${BOLD.render(row)}\n" } else { "  ${DIM.render(row)}\n" })
+    }
+    out
+}

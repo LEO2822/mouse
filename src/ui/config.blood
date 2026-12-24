@@ -1,0 +1,91 @@
+namespace ui
+
+/// The saved choices. The field names match the files that earlier versions of Mouse wrote.
+struct Config {
+    window: u64 = 0
+    /// Reasoning effort by "provider/model".
+    efforts: Vec<(str, str)> = []
+    provider: str = ""
+    model: str = ""
+    mode: agent.Mode = .Restricted
+    effort: str = ""
+}
+
+fn Config.load(root: str) -> Config needs { std.sys.Fs } fails { base.Fault } {
+    let path = std.path.join(root, "config.json")
+    let found = base.read_optional(path)?
+    let c = Config {}
+    if found is .Some(data) {
+        let doc = std.json.Doc.parse_bytes(data) catch { std.json.Bad { .. } => fail base.message("$path is not valid JSON") }
+        let root = doc.root()
+        c.window = agent.num_at(root, "Window")
+        c.provider = agent.str_at(root, "Provider")
+        c.model = agent.str_at(root, "Model")
+        c.effort = agent.str_at(root, "Effort")
+        // Full access never outlives a session.
+        if agent.str_at(root, "Mode") == agent.Mode.Auto.text() { c.mode = .Auto }
+        if root.get("Efforts") is .Some(all) {
+            let it = all.fields()
+            while it.next(all) is .Some(f) { c.efforts.push((f.key_str(), f.value.as_str() ?? "")) }
+        }
+    }
+    if c.effort.len() > 0 { c.set_effort(c.effort.clone()) }
+    c
+}
+
+fn Config.set_effort(mut c: Config, level: str) {
+    c.effort = level.clone()
+    let key = "${c.provider}/${c.model}"
+    c.efforts.retain(|e| e.0 != key)
+    if level.len() > 0 { c.efforts.push((key, level.clone())) }
+}
+
+fn Config.effort_for(c: Config, provider: str, model: str) -> str {
+    let want = "$provider/$model"
+    for (key, level) in c.efforts {
+        if key == want { return level.clone() }
+    }
+    ""
+}
+
+fn Config.save(c: Config, root: str) needs { std.sys.Fs } fails { base.Fault } {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\n")
+    if c.window > 0 { b.push_str("  \"Window\": ${c.window},\n") }
+    if c.efforts.len() > 0 {
+        b.push_str("  \"Efforts\": {")
+        for i in 0..c.efforts.len() {
+            let (key, level) = c.efforts[i].clone()
+            b.push_str(if i == 0 { "\n    " } else { ",\n    " })
+            base.quote(mut b, key)
+            b.push_str(": ")
+            base.quote(mut b, level)
+        }
+        b.push_str("\n  },\n")
+    }
+    let mode = if c.mode == .Auto { agent.Mode.Auto.text() } else { agent.Mode.Restricted.text() }
+    for (name, value) in [("Provider", c.provider.clone()), ("Model", c.model.clone())] {
+        b.push_str("  \"$name\": ")
+        base.quote(mut b, value)
+        b.push_str(",\n")
+    }
+    b.push_str("  \"Mode\": \"$mode\"")
+    if c.effort.len() > 0 {
+        b.push_str(",\n  \"Effort\": ")
+        base.quote(mut b, c.effort)
+    }
+    b.push_str("\n}")
+    base.write_private(std.path.join(root, "config.json"), b)?
+}
+
+/// The provider for one turn.
+fn Config.provider_with(c: Config, store: auth.Store, tokens: u64) -> agent.Provider {
+    agent.Provider { name: c.provider.clone(), model: c.model.clone(), effort: c.effort.clone(), window: c.window, previous_tokens: tokens, store: store.clone() }
+}
+
+/// The provider and model that the user chose last, for a run without a screen.
+pub fn saved_provider(store: auth.Store) -> agent.Provider needs { std.sys.Fs } fails { base.Fault } {
+    let c = Config.load(store.dir)?
+    if c.model.len() == 0 || (c.provider != auth.ROUTER && c.provider != auth.CHAT) { fail base.message("select a provider and model in Mouse before using --run") }
+    c.provider_with(store, 0)
+}
