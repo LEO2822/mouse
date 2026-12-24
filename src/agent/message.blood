@@ -1,0 +1,67 @@
+namespace agent
+
+@derive(Eq)
+pub struct Call {
+    pub id: str = ""
+    pub name: str = ""
+    pub args: str = ""
+}
+
+/// One entry of the conversation. `items` and `reasoning` are raw JSON that goes back to the provider unchanged.
+@derive(Eq)
+pub struct Message {
+    pub role: str
+    pub text: str = ""
+    pub result_id: str = ""
+    pub calls: Vec<Call> = []
+    pub items: Vec<str> = []
+    pub reasoning: str = ""
+}
+
+@derive(Eq)
+pub struct Usage {
+    pub input: u64 = 0
+    pub output: u64 = 0
+}
+
+pub struct Turn {
+    pub messages: Vec<Message> = []
+    pub usage: Usage = Usage {}
+    pub runs: u64 = 0
+    pub context_tokens: u64 = 0
+    pub compacted: bool = false
+    /// Set when the turn was compacted while it ran. It replaces the history and the first `covered` messages.
+    priv summary: str = ""
+    priv covered: u64 = 0
+}
+
+pub fn say(role: str, text: str) -> Message { Message { role: role.clone(), text: text.clone() } }
+
+/// What the model sees: the history and this turn. Message positions in the turn never change,
+/// because background jobs and attached files refer to them.
+priv fn turn_input(t: Turn, history: Vec<Message>) -> Vec<Message> {
+    if t.summary.len() == 0 {
+        let all = history.clone()
+        for m in t.messages { all.push(m.clone()) }
+        return all
+    }
+    let all = [say("assistant", t.summary)]
+    for i in 0..t.messages.len() {
+        let m = t.messages[i].clone()
+        if i >= t.covered || m.role == "user" { all.push(m.clone()) }
+    }
+    all
+}
+
+priv fn message_bytes(messages: Vec<Message>) -> u64 {
+    let size: u64 = 0
+    for m in messages {
+        if m.items.len() > 0 {
+            for item in m.items { size += item.len() }
+            continue
+        }
+        size += m.text.len() + m.reasoning.len()
+        for c in m.calls { size += c.args.len() + c.name.len() }
+    }
+    size
+}

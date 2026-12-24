@@ -1,0 +1,216 @@
+namespace agent
+
+// Request bodies and response streams of both providers.
+
+const TOOL: str = "\"name\":\"bash\",\"description\":\"Execute a Bash command in the working directory\",\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"independent_read\":{\"type\":\"boolean\",\"description\":\"True only for read-only checks that can run concurrently with other reads. False for writes, dependencies or uncertainty.\"}},\"required\":[\"command\",\"independent_read\"],\"additionalProperties\":false}"
+
+priv fn field(mut b: std.bytes.Bytes, name: str, value: str) {
+    b.push_str(name)
+    base.quote(mut b, value)
+}
+
+/// `compact` asks for a summary and offers no tools.
+priv fn request_body(p: Provider, h: Vec<Message>, compact: bool) -> str {
+    let b = std.bytes.Bytes.new()
+    field(mut b, "{\"model\":", p.model)
+    if p.effort.len() > 0 {
+        field(mut b, ",\"reasoning\":{\"effort\":", p.effort)
+        b.push_str("}")
+    }
+    let system = if compact { SUMMARY_PROMPT } else { INSTRUCTIONS }
+    if p.name == auth.CHAT { chat_body(mut b, system, h, compact) } else { router_body(mut b, system, h, compact) }
+    std.bytes.Bytes.into_str_lossy(move b)
+}
+
+priv fn router_body(mut b: std.bytes.Bytes, system: str, h: Vec<Message>, compact: bool) {
+    field(mut b, ",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[{\"role\":\"system\",\"content\":", system)
+    for m in h {
+        field(mut b, "},{\"role\":", m.role)
+        field(mut b, ",\"content\":", m.text)
+        if m.result_id.len() > 0 { field(mut b, ",\"tool_call_id\":", m.result_id) }
+        if m.reasoning.len() > 0 { b.push_str(",\"reasoning_details\":${m.reasoning}") }
+        if m.calls.len() > 0 {
+            b.push_str(",\"tool_calls\":[")
+            for i in 0..m.calls.len() {
+                let c = m.calls[i].clone()
+                if i > 0 { b.push_str(",") }
+                field(mut b, "{\"type\":\"function\",\"id\":", c.id)
+                field(mut b, ",\"function\":{\"name\":", c.name)
+                field(mut b, ",\"arguments\":", c.args)
+                b.push_str("}}")
+            }
+            b.push_str("]")
+        }
+    }
+    b.push_str("}]")
+    if !compact { b.push_str(",\"tools\":[{\"type\":\"function\",\"function\":{$TOOL}}]") }
+    b.push_str("}")
+}
+
+priv fn chat_body(mut b: std.bytes.Bytes, system: str, h: Vec<Message>, compact: bool) {
+    field(mut b, ",\"stream\":true,\"store\":false,\"include\":[\"reasoning.encrypted_content\"],\"instructions\":", system)
+    b.push_str(",\"input\":[")
+    let first = true
+    for m in h {
+        if m.result_id.len() == 0 && m.items.len() > 0 {
+            for item in m.items {
+                if !first { b.push_str(",") }
+                b.push_str(item)
+                first = false
+            }
+            continue
+        }
+        if !first { b.push_str(",") }
+        first = false
+        if m.result_id.len() > 0 {
+            field(mut b, "{\"type\":\"function_call_output\",\"call_id\":", m.result_id)
+            field(mut b, ",\"output\":", m.text)
+        } else {
+            field(mut b, "{\"role\":", m.role)
+            field(mut b, ",\"content\":", m.text)
+        }
+        b.push_str("}")
+    }
+    b.push_str("]")
+    if !compact { b.push_str(",\"tools\":[{\"type\":\"namespace\",\"name\":\"local\",\"description\":\"Local shell\",\"tools\":[{\"type\":\"function\",$TOOL}]}]") }
+    b.push_str("}")
+}
+
+/// Collects one streamed reply.
+struct Reader {
+    chat: bool
+    text: str = ""
+    calls: Vec<Call> = []
+    items: Vec<str> = []
+    details: Vec<str> = []
+    usage: Usage = Usage {}
+    done: bool = false
+    /// The provider said that nothing follows.
+    over: bool = false
+}
+
+priv fn str_at(n: std.json.DocNode, key: str) -> str {
+    match n.get(key) {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn num_at(n: std.json.DocNode, key: str) -> u64 {
+    match n.get(key) {
+        .Some(v) => v.as_u64() ?? 0,
+        .None => 0,
+    }
+}
+
+/// Reads one line and returns the new text in it.
+fn Reader.line(mut r: Reader, line: [u8]) -> str fails { base.Fault } {
+    if !std.bytes.starts_with(line, "data:") { return "" }
+    let data = std.bytes.trim_ascii(line[5..])
+    if data.len == 0 || r.over { return "" }
+    if std.bytes.eq(data, "[DONE]") {
+        r.over = true
+        return ""
+    }
+    let doc = std.json.Doc.parse_bytes(data) catch { std.json.Bad { .. } => fail base.message("invalid response from the provider") }
+    let root = doc.root()
+    if !root.is_object() { fail base.message("invalid response from the provider") }
+    if r.chat { r.chat_event(root)? } else { r.router_event(root)? }
+}
+
+fn Reader.router_event(mut r: Reader, root: std.json.DocNode) -> str fails { base.Fault } {
+    if root.get("error") is .Some(e) {
+        if !e.is_null() { fail base.message("provider stream failed") }
+    }
+    if root.get("usage") is .Some(u) {
+        if u.is_object() { r.usage = Usage { input: num_at(u, "prompt_tokens"), output: num_at(u, "completion_tokens") } }
+    }
+    let new = ""
+    if root.get("choices") is .Some(choices) {
+        for i in 0..choices.len() {
+            if r.done { fail base.message("unexpected extra choice") }
+            if choices.at(i) is .Some(c) {
+                if c.get("delta") is .Some(d) {
+                    let part = str_at(d, "content")
+                    r.text.push(part)
+                    new.push(part)
+                    if d.get("reasoning_details") is .Some(list) {
+                        for k in 0..list.len() {
+                            if list.at(k) is .Some(item) { r.details.push(item.encode()) }
+                        }
+                    }
+                    if d.get("tool_calls") is .Some(list) {
+                        for k in 0..list.len() {
+                            if list.at(k) is .Some(item) { r.call_part(item)? }
+                        }
+                    }
+                }
+                match str_at(c, "finish_reason") {
+                    "" => {},
+                    "stop" | "tool_calls" => r.done = true,
+                    _ => fail base.message("model stopped before completing its response"),
+                }
+            }
+        }
+    }
+    new
+}
+
+fn Reader.call_part(mut r: Reader, part: std.json.DocNode) fails { base.Fault } {
+    let index = num_at(part, "index")
+    if index >= 32 { fail base.message("invalid tool index") }
+    while r.calls.len() <= index { r.calls.push(Call {}) }
+    let id = str_at(part, "id")
+    if id.len() > 0 { r.calls[index].id = id }
+    if part.get("function") is .Some(f) {
+        let name = str_at(f, "name")
+        if name.len() > 0 { r.calls[index].name = name }
+        let args = str_at(f, "arguments")
+        if r.calls[index].args.len() + args.len() > 65536 { fail base.message("command too large") }
+        r.calls[index].args.push(args)
+    }
+}
+
+fn Reader.chat_event(mut r: Reader, root: std.json.DocNode) -> str fails { base.Fault } {
+    match str_at(root, "type") {
+        "response.output_text.delta" | "response.refusal.delta" => {
+            let new = str_at(root, "delta")
+            r.text.push(new)
+            return new
+        },
+        "error" | "response.failed" | "response.incomplete" => fail base.message("ChatGPT could not finish. Check plan usage and model access"),
+        "response.completed" => {
+            if r.done { fail base.message("duplicate completion") }
+            r.done = true
+            if root.get("response") is .Some(response) {
+                if response.get("usage") is .Some(u) { r.usage = Usage { input: num_at(u, "input_tokens"), output: num_at(u, "output_tokens") } }
+                if response.get("output") is .Some(list) {
+                    for i in 0..list.len() {
+                        if list.at(i) is .Some(item) { r.chat_item(item)? }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    ""
+}
+
+fn Reader.chat_item(mut r: Reader, item: std.json.DocNode) fails { base.Fault } {
+    r.items.push(item.encode())
+    if str_at(item, "type") != "function_call" { return }
+    let place = str_at(item, "namespace")
+    if place.len() > 0 && place != "local" { fail base.message("unexpected tool namespace") }
+    r.calls.push(Call { id: str_at(item, "call_id"), name: str_at(item, "name"), args: str_at(item, "arguments") })
+}
+
+/// The finished reply. Fails when the stream ended early or asks for an unknown tool.
+fn Reader.reply(r: Reader) -> Message fails { base.Fault } {
+    if !r.done { fail base.message("unexpected EOF") }
+    if r.text.trim().len() == 0 && r.calls.len() == 0 { fail base.message("empty model reply") }
+    for c in r.calls {
+        if c.id.len() == 0 || c.name != "bash" { fail base.message("unexpected tool request") }
+    }
+    let details = if r.details.len() > 0 { "[${std.text.join(r.details, ",")}]" } else { "" }
+    Message { role: "assistant", text: r.text.clone(), calls: r.calls.clone(), items: r.items.clone(), reasoning: details }
+}
