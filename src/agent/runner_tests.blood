@@ -43,7 +43,7 @@ priv fn play(p: Provider, dir: str, mode: Mode, history: Vec<Message>, answer: f
     let q = p.clone()
     q.store = auth.test_store(keys)?
     q.store.env.vars.push(("PATH", "/usr/bin:/bin"))
-    base.write_private("${q.store.key_tool}.mouse.cli.OpenRouter", "example")?
+    q.store.env.vars.push(("OPENROUTER_API_KEY", "example"))
     let listener = web.listen()?
     q.address = web.address(listener) ?? ""
     let seen = std.sync.Channel.new<web.Incoming>(64)
@@ -232,6 +232,21 @@ priv fn sleepers(n: u64, r: web.Incoming) -> demo.Reply {
 }
 
 priv fn stop_last(line: str) -> React { if line.starts_with("start 4") { .Quit } else { .Nothing } }
+
+priv fn leave_folder(n: u64, r: web.Incoming) -> demo.Reply {
+    if n == 0 { calls_for(["mv \"$$PWD\" \"$$PWD.old\"", "echo unreachable"]) } else { done_with(if r.body.contains("no such file or directory") { "noticed" } else { "lost" }) }
+}
+
+test "the model hears about a command that cannot start" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-turn")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "work")
+        base.make_private_dir(dir)?
+        let p = play(router(), dir, .Full, [], leave_folder, quiet)?
+        assert p.outcome.fault.is_none() && p.outcome.turn.runs == 2 && p.log[p.log.len() - 3] == "delta noticed"
+    }
+}
 
 test "a stop ends every command and removes the logs" {
     provide { std.sys.Host, std.tasks.PoolTasks } {

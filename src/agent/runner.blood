@@ -291,16 +291,28 @@ fn Runner.commands(mut r: Runner, port: Port, calls: Vec<Call>) needs { base.Wor
         // permissions, output, deadline and result.
         let limit = std.num.min(std.num.min(MAX_PARALLEL - r.jobs.len_linear(), r.p.commands - r.turn.runs), calls.len() - i)
         let started: u64 = 0
+        let broken = ""
         while started < limit {
             let next = inputs[i + started].clone()
             if started > 0 && (!next.read || r.pending(port) || port.stop.hit(r.id)) { break }
             port.emit(.Start { command: next.text.clone(), remaining: started + 1 })
-            r.start(i + started, next.text, isolated)?
+            let made = try r.start(i + started, next.text, isolated)
+            if made is .Err(e) {
+                broken = "${e.text()}\n"
+                break
+            }
             started += 1
             if review || !next.read { break }
         }
         for k in 0..started {
             r.finish(port, calls[i], i, started - k - 1)?
+            i += 1
+        }
+        // The model can react to a command that did not start, for example in a deleted folder.
+        if broken.len() > 0 {
+            r.turn.runs += 1
+            port.emit(.Result { command: inputs[i].text.clone(), text: broken.clone(), ran: true, background: false, remaining: 0 })
+            r.answer(calls[i], broken)
             i += 1
         }
     }
@@ -350,7 +362,11 @@ fn Runner.finish(mut r: Runner, port: Port, call: Call, number: u64, remaining: 
             break
         }
         port.emit(.Start { command: command.clone(), remaining: remaining + 1 })
-        r.start(number, command, false)?
+        let made = try r.start(number, command, false)
+        if made is .Err(e) {
+            text = "${e.text()}\n"
+            break
+        }
         at = r.jobs.len_linear() - 1
     }
     if ran { r.turn.runs += 1 }
