@@ -26,8 +26,10 @@ priv fn session(mut code: u8) needs { std.sys.Host, std.tasks.Tasks } fails { st
     let stop = base.Stop.new()
     if address is .Ok(url) {
         let env = base.Env.load()
-        env.vars.retain(|v| v.0 != "OPENROUTER_API_KEY")
+        env.vars.retain(|v| v.0 != "OPENROUTER_API_KEY" && v.0 != "HOME" && v.0 != "XDG_CONFIG_HOME")
         env.vars.push(("OPENROUTER_API_KEY", "example"))
+        // The demo keeps its settings and sessions apart from the real ones.
+        env.vars.push(("HOME", std.path.join(env.temp_dir(), "mouse-playground")))
         scope {
             let server = fork { demo.serve(listener, seen, stop, script) }
             code = mouse.start(std.os.args(), env, url)
