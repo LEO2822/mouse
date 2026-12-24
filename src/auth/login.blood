@@ -1,0 +1,255 @@
+namespace auth
+
+const RESOURCE: str = "https://api.openai.com/v1"
+const DYNAMIC: str = "dynamic_agent_client"
+const SCOPES: str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+const LIMIT: u64 = 1048576
+
+/// A key for the next model request. Renews a ChatGPT token that is about to expire.
+pub fn Store.token(s: Store, provider: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+    if provider == ROUTER { return s.router_key()? }
+    if provider != CHAT { fail .Login }
+    let held = s.lock()?
+    let key = try s.fresh(stop, id)
+    std.sys.Fs.close_quiet(move held)
+    key?
+}
+
+priv fn Store.fresh(s: Store, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+    let t = s.load()?
+    if t.refresh.len() == 0 { fail .Login }
+    if t.expires.ns - std.sys.Clock.wall().ns < 120_000_000_000 {
+        t = s.exchange(t, "grant_type=refresh_token&refresh_token=${form(t.refresh)}", "", stop, id)?
+    }
+    t.access.clone()
+}
+
+priv fn form(x: str) -> str {
+    let s = ""
+    std.url.encode_form(mut s, x)
+    s
+}
+
+/// Trades a grant for tokens and saves them. A `nonce` means a new sign-in, so the identity is checked too.
+priv fn Store.exchange(s: Store, before: Session, grant: str, nonce: str, stop: base.Stop, id: u64) -> Session needs { std.sys.Host } fails { base.Fault } {
+    let r = web.fetch(web.Request {
+        method: "POST",
+        url: "${s.issuer}/api/accounts/oauth/token",
+        headers: ["Content-Type: application/x-www-form-urlencoded"],
+        body: .Some("$grant&resource=${form(RESOURCE)}&client_id=${form(before.client)}"),
+        seconds: 25,
+    }, LIMIT, stop, id)?
+    if r.status != 200 { fail base.message("sign-in failed (${r.status}). Reconnect with /provider") }
+    let doc = std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => fail base.message("invalid sign-in response") }
+    let root = doc.root()
+    let access = text_of(root, "access_token")
+    let refresh = text_of(root, "refresh_token")
+    let life = match root.get("expires_in") {
+        .Some(v) => v.as_i64() ?? 0,
+        .None => 0,
+    }
+    if access.len() == 0 || refresh.len() == 0 || life <= 0 || life > 315360000 { fail .Login }
+    let scope_text = text_of(root, "scope")
+    if nonce.len() > 0 || scope_text.len() > 0 {
+        let granted = scope_text.split_whitespace()
+        for p in ["resource.invoke", "chatgpt.tokens.use.direct"] {
+            if !granted.contains(p) { fail base.message("ChatGPT plan usage is not enabled. Check access in ChatGPT settings") }
+        }
+    }
+    let t = before.clone()
+    if nonce.len() > 0 {
+        let who = s.verify(text_of(root, "id_token"), t.client, nonce, stop, id)?
+        if t.subject.len() > 0 && who != t.subject { fail base.message("could not verify ChatGPT identity") }
+        t.subject = who
+    }
+    t.access = access
+    t.refresh = refresh
+    t.expires = std.time.Timestamp { ns: std.sys.Clock.wall().ns + life * 1_000_000_000 }
+    s.save(t)?
+    t
+}
+
+/// The account in a signed identity token. Every claim must match this sign-in.
+priv fn Store.verify(s: Store, token: str, audience: str, nonce: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+    let bad = base.message("could not verify ChatGPT identity")
+    let parts = token.split(".")
+    if parts.len() != 3 { fail bad.clone() }
+    let head_bytes = url64(parts[0])?
+    let claim_bytes = url64(parts[1])?
+    let signature = url64(parts[2])?
+    let head = std.json.Doc.parse_bytes(head_bytes) catch { std.json.Bad { .. } => fail bad.clone() }
+    if text_of(head.root(), "alg") != "RS256" { fail bad.clone() }
+    let kid = text_of(head.root(), "kid")
+    let r = web.fetch(web.Request { method: "GET", url: "${s.issuer}/.well-known/jwks.json", headers: [], body: .None, seconds: 25 }, LIMIT, stop, id)?
+    if r.status != 200 { fail bad.clone() }
+    let keys = std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => fail bad.clone() }
+    let signed = "${parts[0]}.${parts[1]}"
+    let valid = false
+    if keys.root().get("keys") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at(i) is .Some(k) {
+                if text_of(k, "kty") != "RSA" || kid.len() > 0 && text_of(k, "kid") != kid { continue }
+                if rs256(signed, signature, url64(text_of(k, "n"))?, url64(text_of(k, "e"))?) { valid = true }
+            }
+        }
+    }
+    if !valid { fail bad.clone() }
+    let claims = std.json.Doc.parse_bytes(claim_bytes) catch { std.json.Bad { .. } => fail bad.clone() }
+    let c = claims.root()
+    let subject = text_of(c, "sub")
+    let expires = match c.get("exp") {
+        .Some(v) => v.as_f64() ?? 0.0,
+        .None => 0.0,
+    }
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    if text_of(c, "iss") != s.issuer || !has_audience(c, audience) || expires <= now.to_f64() || text_of(c, "nonce") != nonce || subject.len() == 0 {
+        fail bad.clone()
+    }
+    subject
+}
+
+priv fn has_audience(claims: std.json.DocNode, want: str) -> bool {
+    if claims.get("aud") is .Some(aud) {
+        if aud.is_str() { return (aud.as_str() ?? "") == want }
+        if aud.is_array() {
+            for i in 0..aud.len() {
+                if aud.at(i) is .Some(v) {
+                    if (v.as_str() ?? "") == want { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn url64(s: str) -> Vec<u8> fails { base.Fault } {
+    std.enc.base64_decode_vec(s, .UrlNoPad) catch { std.Malformed { .. } => fail base.message("could not verify ChatGPT identity") }
+}
+
+priv fn param(query: str, key: str) -> str { std.url.query_param(query, key) ?? "" }
+
+/// The client id from the browser's answer. `registered` is the one saved earlier.
+priv fn callback(query: str, state: str, registered: str) -> str fails { base.Fault } {
+    if param(query, "state") != state || param(query, "error") != "" || param(query, "code") == "" { fail base.message("ChatGPT authorization declined or invalid") }
+    let id = param(query, "client_id")
+    if id.len() == 0 { id = registered.clone() }
+    if id.len() == 0 || id == DYNAMIC || registered.len() > 0 && id != registered { fail base.message("invalid client registration") }
+    id
+}
+
+/// A stable name for this computer, created once.
+priv fn Store.host(s: Store) -> str needs { std.sys.Fs, std.sys.Random } fails { base.Fault } {
+    let path = std.path.join(s.dir, "host")
+    if base.read_optional(path)? is .Some(v) {
+        return v.to_str() catch { std.Malformed { .. } => fail base.message("the host file is damaged") }
+    }
+    let b = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => fail base.message("no random data") }
+    b[6] = b[6] & 15u8 | 64u8
+    b[8] = b[8] & 63u8 | 128u8
+    let h = std.enc.hex_str(b)
+    let host = "urn:uuid:${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+    base.write_private(path, host)?
+    host
+}
+
+/// Signs in through the browser. Runs until it succeeds, fails, or `stop` reaches `id`.
+pub fn Store.login(s: Store, stop: base.Stop, id: u64) needs { std.sys.Host } fails { base.Fault } {
+    let held = s.lock()?
+    let done = try s.sign_in(stop, id)
+    std.sys.Fs.close_quiet(move held)
+    done?
+}
+
+priv fn Store.sign_in(s: Store, stop: base.Stop, id: u64) needs { std.sys.Host } fails { base.Fault } {
+    let loaded = try s.load()
+    let t = match loaded {
+        .Ok(v) => v.clone(),
+        .Err(.Login) => Session {},
+        .Err(e) => fail e.clone(),
+    }
+    let host = s.host()?
+    let state = base.token()?
+    let nonce = base.token()?
+    let verifier = "${base.token()?}${base.token()?}"
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    let listener = web.listen() catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    let answer = try s.authorize(listener, t.client, host, state, nonce, challenge, stop, id)
+    std.sys.Net.close_quiet(move listener)
+    let got = answer?
+    let first = t.client.len() == 0
+    t.client = callback(got.query, state, t.client)?
+    // Keep the registration even when the next step fails.
+    if first { s.save(t)? }
+    let code = param(got.query, "code")
+    let grant = "grant_type=authorization_code&code=${form(code)}&code_verifier=${form(verifier)}&redirect_uri=${form(got.redirect)}"
+    let _ = s.exchange(t, grant, nonce, stop, id)?
+}
+
+priv struct Answer {
+    query: str
+    redirect: str
+}
+
+/// Opens the browser and waits for it to come back to the loopback address.
+priv fn Store.authorize(s: Store, listener: std.os.Fd, client: str, host: str, state: str, nonce: str, challenge: str, stop: base.Stop, id: u64) -> Answer needs { std.sys.Host } fails { base.Fault } {
+    let at = web.address(listener) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    let redirect = "$at/auth/callback"
+    let url = "${s.issuer}/api/accounts/authorize?response_type=code&code_challenge_method=S256"
+    let add = [
+        ("client_id", if client.len() > 0 { client.clone() } else { DYNAMIC }),
+        ("ext_agent_host_id", host.clone()),
+        ("scope", SCOPES),
+        ("redirect_uri", redirect.clone()),
+        ("resource", RESOURCE),
+        ("state", state.clone()),
+        ("nonce", nonce.clone()),
+        ("code_challenge", challenge.clone()),
+    ]
+    for (key, value) in add { url.push("&$key=${form(value)}") }
+    if client.len() == 0 { url.push("&agent_name_hint=Mouse") }
+    let c = std.sys.command(s.browser)
+    c.args = [url]
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, quiet) catch { std.sys.IoError { .. } => fail base.message("could not open the browser") }
+    let got = try wait_for_browser(listener, mut child, state, stop, id)
+    // xdg-open can stay alive as long as the browser window.
+    let left = std.sys.IoChild.detach(move child)
+    match move left {
+        .Ok(_) => {},
+        .Err(e) => {
+            let std.sys.IoDetachError { child: kept, .. } = move e
+            std.sys.IoChild.abort(move kept)
+        },
+    }
+    Answer { query: got?, redirect: redirect }
+}
+
+/// The query of the browser's visit to the callback address.
+priv fn wait_for_browser(listener: std.os.Fd, mut child: std.sys.IoChild, state: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+    loop {
+        if stop.hit(id) { fail .Cancelled }
+        let exit = child.try_wait() ?? .None
+        if exit is .Some(e) {
+            if !(e is .Code(0)) { fail base.message("could not open the browser") }
+        }
+        let accepted = try std.sys.Net.accept_nonblocking(listener)
+        match move accepted {
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(20)),
+            .Ok(c) => {
+                let query = ""
+                if web.receive(c, stop, id) is .Some(r) {
+                    let mine = r.method == "GET" && r.path.starts_with("/auth/callback?")
+                    if mine { query = r.path["/auth/callback?".len()..].clone() }
+                    if mine && param(query, "state") == state {
+                        let _ = web.send(c, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Mouse to check your sign-in.\n")
+                    } else {
+                        query = ""
+                        let _ = web.send(c, "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+                    }
+                }
+                std.sys.Net.close_quiet(move c)
+                if query.len() > 0 { return query }
+            },
+        }
+    }
+}

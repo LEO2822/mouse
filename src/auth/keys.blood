@@ -1,0 +1,47 @@
+namespace auth
+
+const SERVICE: str = "mouse.cli"
+const BASE64: str = "go-keyring-base64:"
+const HEX: str = "go-keyring-encoded:"
+
+// The key service of the system stores secrets in the format earlier Mouse versions used.
+
+priv fn decode_secret(raw: str) -> str fails { base.Fault } {
+    let bad = base.message("the saved key is damaged. Reconnect with /provider")
+    if raw.starts_with(BASE64) {
+        let bytes = std.enc.base64_decode_vec(raw[BASE64.len()..], .Standard) catch { std.Malformed { .. } => fail bad.clone() }
+        return bytes.to_str() catch { std.Malformed { .. } => fail bad.clone() }
+    }
+    if raw.starts_with(HEX) {
+        let bytes = std.text.from_hex(raw[HEX.len()..]) catch { std.Malformed { .. } => fail bad.clone() }
+        return bytes.to_str() catch { std.Malformed { .. } => fail bad.clone() }
+    }
+    raw.clone()
+}
+
+/// The secret for `user`. `Login` when there is none.
+priv fn read_key(tool: str, user: str) -> str needs { std.sys.Process } fails { base.Fault } {
+    let args: Vec<str> = if std.os.macos() {
+        ["find-generic-password", "-s", SERVICE, "-wa", user.clone()]
+    } else {
+        ["lookup", "service", SERVICE, "username", user.clone()]
+    }
+    let r = base.run_tool(tool, args, "")?
+    let text = r.out.trim()
+    if r.code == 0 && text.len() > 0 { return decode_secret(text)? }
+    // macOS answers 44 for a missing item. secret-tool prints nothing.
+    if r.code == 44 || text.len() == 0 || text.contains("could not be found") { fail .Login }
+    fail base.message("could not read the system key store: $text")
+}
+
+priv fn write_key(tool: str, user: str, secret: str) needs { std.sys.Process } fails { base.Fault } {
+    let r = if std.os.macos() {
+        // The command travels through standard input, so other processes cannot see the secret.
+        let line = "add-generic-password -U -s $SERVICE -a $user -w $BASE64${std.enc.base64_str(secret, .Standard)}\n"
+        if line.len() > 4096 { fail base.message("the key is too long") }
+        base.run_tool(tool, ["-i"], line)?
+    } else {
+        base.run_tool(tool, ["store", "--label=Mouse $user", "service", SERVICE, "username", user.clone()], secret)?
+    }
+    if r.code != 0 { fail base.message("could not write to the system key store: ${r.out.trim()}") }
+}

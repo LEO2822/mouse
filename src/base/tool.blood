@@ -1,0 +1,23 @@
+namespace base
+
+pub struct Ran {
+    pub code: u64
+    pub out: str
+}
+
+/// Runs a system tool, sends `input` to it, and returns its exit code and merged output.
+pub fn run_tool(program: str, args: Vec<str>, input: str) -> Ran needs { std.sys.Process } fails { Fault } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { .. } => fail message("could not start $program") }
+    // A tool that exits early closes its input. Its exit code tells the story.
+    let _ = try child.write_all(input)
+    child.close_stdin()
+    let done = std.sys.IoChild.close(move child) catch { std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)) }
+    let code: u64 = match done.status {
+        .Code(n) => n.to_u64(),
+        _ => 255,
+    }
+    Ran { code: code, out: done.stdout.clone() }
+}

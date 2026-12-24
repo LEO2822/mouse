@@ -1,0 +1,118 @@
+namespace auth
+
+pub const ROUTER: str = "OpenRouter"
+pub const CHAT: str = "ChatGPT"
+
+pub struct Store {
+    pub dir: str
+    pub issuer: str
+    /// Programs that reach the system key store and the browser.
+    pub key_tool: str
+    pub browser: str
+}
+
+pub fn Store.system(dir: str) -> Store {
+    let mac = std.os.macos()
+    Store {
+        dir: dir.clone(),
+        issuer: "https://auth.openai.com",
+        key_tool: if mac { "/usr/bin/security" } else { "secret-tool" },
+        browser: if mac { "/usr/bin/open" } else { "xdg-open" },
+    }
+}
+
+priv struct Session {
+    client: str = ""
+    subject: str = ""
+    access: str = ""
+    refresh: str = ""
+    expires: std.time.Timestamp = std.time.Timestamp { ns: 0 }
+}
+
+pub fn Store.router_key(s: Store) -> str needs { std.sys.Env, std.sys.Process } fails { base.Fault } {
+    let v = (std.sys.Env.var("OPENROUTER_API_KEY") ?? "").trim()
+    if v.len() > 0 { return v }
+    read_key(s.key_tool, ROUTER)?
+}
+
+pub fn Store.save_key(s: Store, key: str) needs { std.sys.Process } fails { base.Fault } {
+    if key.len() == 0 || key.contains(" ") || web.has_control(key) { fail base.message("invalid API key") }
+    write_key(s.key_tool, ROUTER, key)?
+}
+
+/// Taken while signing in or refreshing. Close it to release the account.
+/// A rotated refresh token must be read and replaced under the same lock.
+fn Store.lock(s: Store) -> std.os.Fd needs { std.sys.Fs } fails { base.Fault } {
+    let path = std.path.OsPath.from_str(std.path.join(s.dir, "auth.lock"))
+    let fd = std.sys.Fs.open_mode_os(path, .ReadWriteCreateNoFollow, 384) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    let held = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+    if held.is_err() {
+        std.sys.Fs.close_quiet(move fd)
+        fail base.message("another Mouse session is signing in or refreshing. Try again shortly")
+    }
+    fd
+}
+
+/// The key service limits the size of a secret, so it holds a fixed-size key for the account file.
+priv fn Store.vault(s: Store, create: bool) -> Vec<u8> needs { std.sys.Process, std.sys.Random } fails { base.Fault } {
+    let found = try read_key(s.key_tool, CHAT)
+    let encoded = match found {
+        .Ok(v) => v.clone(),
+        .Err(.Login) => {
+            if !create { fail .Login }
+            let raw = std.sys.Random.bytes(32) catch { std.os.Errno { .. } => fail base.message("no random data") }
+            let v = std.enc.base64_str(raw, .Standard)
+            write_key(s.key_tool, CHAT, v)?
+            v
+        },
+        .Err(e) => fail e.clone(),
+    }
+    let key = std.enc.base64_decode_vec(encoded, .Standard) catch { std.Malformed { .. } => fail .Login }
+    if key.len() != 32 { fail .Login }
+    key
+}
+
+fn Store.load(s: Store) -> Session needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { base.Fault } {
+    let sealed = match base.read_optional(std.path.join(s.dir, "account.enc"))? {
+        .Some(v) => v.clone(),
+        .None => fail .Login,
+    }
+    let key = s.vault(false)?
+    if sealed.len() < 28 { fail .Login }
+    let plain = std.bytes.Bytes.new()
+    let opened = try std.crypto.aes_gcm_open(key, sealed.view_range(0, 12), "", sealed.view_range(12, sealed.len()), mut plain)
+    if opened.is_err() { fail .Login }
+    let doc = std.json.Doc.parse_bytes(plain) catch { std.json.Bad { .. } => fail .Login }
+    let root = doc.root()
+    // A session without tokens has no usable date. It counts as expired.
+    let expires = std.time.parse_rfc3339(text_of(root, "Expires")) catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
+    Session { client: text_of(root, "Client"), subject: text_of(root, "Subject"), access: text_of(root, "Access"), refresh: text_of(root, "Refresh"), expires: expires }
+}
+
+fn Store.save(s: Store, t: Session) needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { base.Fault } {
+    let key = s.vault(true)?
+    let plain = std.bytes.Bytes.new()
+    plain.push_str("{\"Client\":")
+    base.quote(mut plain, t.client)
+    plain.push_str(",\"Subject\":")
+    base.quote(mut plain, t.subject)
+    plain.push_str(",\"Access\":")
+    base.quote(mut plain, t.access)
+    plain.push_str(",\"Refresh\":")
+    base.quote(mut plain, t.refresh)
+    plain.push_str(",\"Expires\":\"${std.time.format_rfc3339(t.expires)}\"}")
+    let nonce = std.sys.Random.bytes(12) catch { std.os.Errno { .. } => fail base.message("no random data") }
+    let sealed = std.bytes.Bytes.new()
+    sealed.push_bytes(nonce)
+    let done = try std.crypto.aes_gcm_seal(key, nonce, "", plain, mut sealed)
+    if done.is_err() { fail base.message("could not encrypt the account") }
+    base.write_private(std.path.join(s.dir, "account.enc"), sealed)?
+}
+
+/// A text field of a JSON object, or "" when it is missing.
+priv fn text_of(n: std.json.DocNode, key: str) -> str {
+    match n.get(key) {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+}
