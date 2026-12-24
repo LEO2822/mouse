@@ -32,7 +32,7 @@ fn Report.json(r: Report) -> str {
 fn run_once(p: agent.Provider, dir: str, mode: agent.Mode, prompt: str, timeout_ns: u64) -> Report needs { std.sys.Host, std.tasks.Tasks } {
     let r = Report { provider: p.name.clone(), model: p.model.clone(), effort: p.effort.clone() }
     let start = std.sys.Clock.now()
-    let opened = try std.sys.Signals.open([.Int, .Term])
+    let opened = try std.sys.Signals.open([.Int, .Term, .Hup])
     match move opened {
         .Err(e) => { r.error = base.io_fault(e).text() },
         .Ok(signals) => {
