@@ -1,0 +1,80 @@
+namespace ui
+
+/// One finished command in a row of calls.
+struct Ran {
+    command: str
+    failure: str = ""
+    denied: bool = false
+}
+
+fn ran(command: str, text: str, ok: bool) -> Ran {
+    let c = Ran { command: clean(command).trim(), denied: !ok }
+    let status = text.split("\n")[0].clone()
+    if ok && status != "exit 0" {
+        let short = status.split(" (")[0].clone()
+        c.failure = if short == "exit status 127" { "command not found" } else { short.replace("exit status", "exit") }
+    }
+    c
+}
+
+/// Names every command of a group and counts the problems.
+priv fn call_names(calls: Vec<Ran>) -> (str, str) {
+    let names: Vec<str> = []
+    let failed: u64 = 0
+    let denied: u64 = 0
+    for c in calls {
+        let words = c.command.split_whitespace()
+        let name = if words.len() > 0 { words[0].clone() } else { "" }
+        if c.denied {
+            denied += 1
+            name.push(" (denied)")
+        } else if c.failure.len() > 0 {
+            failed += 1
+            name.push(" (${c.failure})")
+        }
+        names.push(name)
+    }
+    let issues = ""
+    if failed > 0 { issues.push(" · $failed failed") }
+    if denied > 0 { issues.push(" · $denied denied") }
+    (std.text.join(names, ", "), issues)
+}
+
+/// Summarizes finished commands on one line.
+fn call_row(calls: Vec<Ran>, w: u64) -> str {
+    if calls.len() == 0 { return "" }
+    let mark = "● "
+    let label = "Ran "
+    let suffix = " ✓"
+    let name = calls[0].command.clone()
+    if calls.len() == 1 {
+        if calls[0].denied {
+            mark = WARN.render("○ ")
+            label = "Denied "
+            suffix = ""
+        } else if calls[0].failure.len() > 0 {
+            mark = WARN.render("● ")
+            label = "Failed "
+            suffix = " · ${calls[0].failure}"
+        }
+        if "$label$suffix".str_width() >= inner(w) { suffix = "" }
+    } else {
+        let (names, issues) = call_names(calls)
+        name = names.clone()
+        if issues.len() > 0 {
+            mark = WARN.render("● ")
+            suffix = issues.clone()
+            label = ""
+        }
+        suffix = " · ${calls.len()} calls$suffix"
+        if "$label$suffix".str_width() >= inner(w) {
+            if issues.len() > 0 { suffix = issues.clone() }
+            return "$mark${DIM.render(clip(suffix.strip_prefix(" · ") ?? suffix, inner(w)))}"
+        }
+    }
+    let used = "$label$suffix".str_width()
+    if used >= inner(w) { return "$mark${DIM.render(clip(label, inner(w)))}" }
+    let room = inner(w) - used
+    if room == 1 && name.str_width() > 1 { name = "…" }
+    "$mark${DIM.render(label)}${clip(name, room)}${DIM.render(suffix)}"
+}

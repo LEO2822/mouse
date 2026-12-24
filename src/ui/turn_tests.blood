@@ -1,0 +1,195 @@
+namespace ui
+
+priv fn idle() -> Active { Active { id: 1, start: 0, submission: Submission { text: "" } } }
+
+priv fn result(command: str, text: str, ok: bool, remaining: u64) -> agent.Event {
+    .Result { command: command.clone(), text: text.clone(), ran: ok, background: false, remaining: remaining }
+}
+
+priv fn started(command: str, remaining: u64) -> agent.Event { .Start { command: command.clone(), remaining: remaining } }
+priv fn used(input: u64, output: u64) -> agent.Event { .Used { usage: agent.Usage { input: input, output: output }, context: 0 } }
+
+/// Applies one event in a normal window and drops the finished lines.
+priv fn take(mut t: Active, e: agent.Event) { let _ = t.receive(e, 80, 24) }
+
+priv fn screen(t: Active) -> str { plain(t.display(80, 24, 0)) }
+
+/// Plays everything that `t` received, one frame at a time.
+priv fn frames(mut t: Active) -> Vec<agent.Event> {
+    let out: Vec<agent.Event> = []
+    let now: u64 = 0
+    while t.pending.len() > 0 || t.held.len() > 0 {
+        now += FRAME_NS
+        for e in t.play(now) {
+            take(mut t, e)
+            out.push(e.clone())
+        }
+        if screen(t).contains("**") { return [] }
+    }
+    out
+}
+
+test "calls in a row share one line until the reply continues" {
+    let t = idle()
+    let commands: Vec<str> = ["pwd", "sw_vers -productVersion", "uname -m"]
+    for i in 0..commands.len() {
+        take(mut t, started(commands[i], 0))
+        if i == 1 {
+            let view = screen(t)
+            assert view.count("Running") == 1 && view.contains("sw_vers -productVersion") && !view.contains("Ran ")
+        }
+        take(mut t, result(commands[i], "exit 0\noutput", true, 0))
+        if i == 0 { assert screen(t).starts_with("● Ran pwd ✓\n") }
+        take(mut t, used(5, 0))
+        take(mut t, .Delta("\n  "))
+    }
+    assert screen(t).starts_with("● Ran pwd, sw_vers, uname · 3 calls ✓\n")
+    take(mut t, .Delta("Done"))
+    assert t.calls.len() == 0 && screen(t).contains("Done")
+    take(mut t, started("date", 0))
+    take(mut t, result("date", "exit 0\n", true, 0))
+    assert screen(t).starts_with("● Ran date ✓\n") && screen(t).count("●") == 1
+}
+
+test "a line of calls names failures at every width" {
+    assert call_row([ran("go version", "exit status 127 (read-only sandbox, no network)\n", true)], 80).contains("command not found")
+    let calls: Vec<Ran> = [ran("pwd", "exit 0", true), ran("git status --short", "exit 0", true), ran("git --version", "exit status 1\n", true)]
+    assert plain(call_row(calls, 80)) == "● pwd, git, git (exit 1) · 3 calls · 1 failed"
+    calls.push(ran("touch file", "Denied by user.", false))
+    for w in 24u64..133 {
+        let row = call_row(calls, w)
+        assert !row.contains("✓") && !row.contains("\n") && row.contains("1 failed") && row.contains("1 denied") && width(row) < w
+    }
+    let t = idle()
+    t.calls = calls
+    let lines = t.flush_calls([], 80)
+    assert lines.len() == 2 && lines[0].contains("4 calls") && t.flush_calls([], 80).len() == 0
+}
+
+/// Checks the status at `at` seconds, half a second later, and at every width.
+priv fn shows(t: Active, at: u64, want: str) -> bool {
+    for w in 18u64..81 {
+        if width(t.status(w, at * SECOND)) >= w { return false }
+    }
+    let dot = if t.approval.is_some() { "• " } else { "  " }
+    plain(t.status(80, at * SECOND)) == "• $want" && plain(t.status(80, at * SECOND + SECOND / 2)) == "$dot$want"
+}
+
+test "the status follows the work and always fits" {
+    let t = idle()
+    t.input_bytes = 14
+    assert shows(t, 0, "Thinking (0s) (↑~4 ↓0)")
+    take(mut t, .Delta("hello"))
+    assert shows(t, 1, "Generating (1s) (↑~4 ↓~2)")
+    take(mut t, used(30, 12))
+    take(mut t, .Ask { ask: 1, command: "pwd" })
+    assert shows(t, 2, "Asking (2s) (↑30 ↓12)")
+    t.approval = .None
+    take(mut t, started("pwd", 0))
+    assert shows(t, 3, "Running (3s) (↑30 ↓12) · pwd")
+    take(mut t, result("pwd", "exit 0\n/", true, 0))
+    assert shows(t, 4, "Thinking (4s) (↑~32 ↓12)")
+    take(mut t, .Retry { at: 7 * SECOND, compacting: false })
+    assert plain(t.status(80, 5 * SECOND)) == "• Retrying in 2s (5s) (↑~32 ↓12)"
+    assert shows(t, 7, "Thinking (7s) (↑~32 ↓12)")
+    take(mut t, .Delta("OK"))
+    assert shows(t, 65, "Generating (1m05s) (↑~32 ↓~13)")
+}
+
+test "parallel calls run until the last one ends" {
+    let t = idle()
+    take(mut t, started("pwd", 1))
+    take(mut t, started("ls", 2))
+    assert screen(t).contains("2 parallel calls")
+    take(mut t, result("pwd", "exit 0", true, 1))
+    assert screen(t).contains("Running")
+    take(mut t, result("ls", "exit 0", true, 0))
+    assert screen(t).contains("Thinking") && screen(t).contains("2 calls")
+}
+
+test "a command can be allowed only when all of it is visible" {
+    let t = idle()
+    t.approval = .Some(1)
+    for command in ["pwd", "long command ".repeat(100)] {
+        t.command = command.clone()
+        for w in 20u64..81 {
+            let view = t.display(w, 20, 0)
+            assert widest(view) < w && view.contains("Asking") && t.can_allow(w, 20) == view.contains("ctrl+y")
+        }
+    }
+    t.command = "printf '\\n'\nwhoami"
+    assert t.can_allow(80, 25) && !t.can_allow(10, 8)
+    // Characters that change the direction of text are shown as codes.
+    assert quote_ascii("a\u{202e}b\u{1b}") == "\"a\\u202eb\\x1b\""
+}
+
+test "a correction and background commands get their own lines" {
+    let t = idle()
+    t.steering = .Some(Submission { text: "continue", files: "data" })
+    take(mut t, .Delta("```go\npartial"))
+    take(mut t, .Steered("continue"))
+    assert t.steering.is_none() && !t.generating && t.text.partial == "" && t.rows.len() + t.tail.len() == 0 && t.input_bytes == 12
+    take(mut t, started("sleep 1", 0))
+    take(mut t, .Result { command: "sleep 1", text: "", ran: true, background: true, remaining: 0 })
+    assert t.command == "" && screen(t).contains("1 background")
+    take(mut t, .Delta("new answer"))
+    take(mut t, .Waiting)
+    assert screen(t).contains("Running")
+    take(mut t, .Settled { command: "sleep 1", text: "exit 0" })
+    assert t.background == 0 && !t.waiting && t.tail.len() == 0
+}
+
+test "events never overtake text" {
+    let t = idle()
+    for s in ["- **Wr", "ite**", " code\n", "next"] { assert t.arrive(.Delta(s.clone()), 0).len() == 0 }
+    assert t.arrive(started("pwd", 0), 0).len() == 0
+    let text = ""
+    let after = ""
+    for e in frames(mut t) {
+        match e {
+            .Delta(part) => text.push(part),
+            .Start { command, .. } => { after = "$text|$command" },
+            _ => {},
+        }
+    }
+    assert after == "- **Write** code\nnext|pwd"
+}
+
+test "text appears in steps that end at words and blocks" {
+    let plain_text = Transcript {}
+    let cases: Vec<(Transcript, str, str)> = [
+        (plain_text.clone(), "Hello  ", "world"), (plain_text.clone(), "## First ", "heading"), (plain_text.clone(), "- **Write ", "code**"),
+        (plain_text.clone(), "⏱️ ", "日本語 text"), (plain_text.clone(), "```go\nfunc main() {}\n```\n", "Done."),
+        (Transcript { partial: "``" }, "`go\nx := 1\n```\n", "Next"), (Transcript { fence: "```" }, "a b\nc d\n```\n", "After"),
+        (plain_text.clone(), "~~~go\nx := 1\n~~~\n", "After"), (plain_text.clone(), "````md\n```go\nx := 1\n```\n````\n", "After"),
+        (Transcript { partial: "| A" }, " | B |\n| - | - |\n| one | two |\n", "After"),
+    ]
+    for (start, first, rest) in cases { assert start.frame_end("$first$rest", 1) == first.len() }
+}
+
+test "a burst plays quickly and a stop drops the rest" {
+    let reply = "One two three four five six seven eight nine ten."
+    let t = idle()
+    let _ = t.arrive(.Delta(reply.clone()), 0)
+    let text = ""
+    let count: u64 = 0
+    for e in frames(mut t) {
+        count += 1
+        if e is .Delta(part) { text.push(part) }
+    }
+    assert text == reply && count >= 2 && count <= 13
+
+    let _ = t.arrive(.Delta("hidden text"), 0)
+    let _ = t.arrive(started("pwd", 0), 0)
+    t.stopping = true
+    let left = t.play(FRAME_NS)
+    assert left.len() == 1 && left[0] is .Start { .. } && t.pending == ""
+}
+
+test "a stopped reply keeps its formatted text" {
+    let t = idle()
+    take(mut t, .Delta("Try **these commands"))
+    t.stopping = true
+    let text = glue(t.finish(agent.test_turn([]), false, "", 80, 0))
+    assert !text.contains("**") && text.contains("these commands") && text.contains("Stopped")
+}

@@ -1,0 +1,346 @@
+namespace ui
+
+const FRAME_NS: u64 = 24_000_000
+const CATCH_UP_NS: u64 = 300_000_000
+const SECOND: u64 = 1_000_000_000
+const REVEAL_BYTES: u64 = 65536
+
+/// A prompt and the contents of the files that it names.
+struct Submission {
+    text: str
+    files: str = ""
+}
+
+/// The turn that runs now, as the screen knows it.
+struct Active {
+    id: u64
+    start: u64
+    submission: Submission
+    /// True for /compact, which has no conversation of its own.
+    only_compact: bool = false
+    steering: Option<Submission> = .None
+    /// False while a correction waits for the end of a compaction.
+    steer_sent: bool = false
+    /// Text that arrived but is not on screen yet, and when it all must be.
+    pending: str = ""
+    deadline: u64 = 0
+    next_frame: u64 = 0
+    /// The event that follows the pending text.
+    held: Vec<agent.Event> = []
+    text: Transcript = Transcript {}
+    /// Complete lines that may still change with the window width, and the same lines wrapped.
+    lines: Vec<str> = []
+    rows: Vec<str> = []
+    tail: Vec<str> = []
+    command: str = ""
+    calls: Vec<Ran> = []
+    /// The number of the question that waits for an answer.
+    approval: Option<u64> = .None
+    usage: agent.Usage = agent.Usage {}
+    input_bytes: u64 = 0
+    output_bytes: u64 = 0
+    context_tokens: u64 = 0
+    pending_bytes: u64 = 0
+    retry_at: u64 = 0
+    background: u64 = 0
+    waiting: bool = false
+    generating: bool = false
+    compacting: bool = false
+    stopping: bool = false
+}
+
+/// Takes one event from the worker and returns those that the screen can show now.
+/// Text is played in small steps, and a later event never overtakes it.
+fn Active.arrive(mut t: Active, e: agent.Event, now: u64) -> Vec<agent.Event> {
+    if e is .Delta(text) {
+        if t.stopping { return [] }
+        if t.compacting { return [e.clone()] }
+        if t.pending.len() == 0 {
+            t.deadline = now + CATCH_UP_NS
+            t.next_frame = now + FRAME_NS
+        }
+        t.pending.push(text)
+        return []
+    }
+    if t.pending.len() == 0 { return [e.clone()] }
+    t.held.push(e.clone())
+    []
+}
+
+/// True when no more events should be taken from the worker yet.
+fn Active.is_full(t: Active) -> bool { t.held.len() > 0 || t.pending.len() >= REVEAL_BYTES }
+
+/// The next step of the waiting text, and the held event after the last step.
+fn Active.play(mut t: Active, now: u64) -> Vec<agent.Event> {
+    if t.stopping { t.pending = "" }
+    else if t.pending.len() > 0 {
+        if now < t.next_frame { return [] }
+        t.next_frame = now + FRAME_NS
+        let frames = if t.deadline > now { (t.deadline - now) / FRAME_NS + 1 } else { 1 }
+        let cut = if frames > 1 { t.text.frame_end(t.pending, (t.pending.len() - 1) / frames + 1) } else { t.pending.len() }
+        let out: Vec<agent.Event> = [.Delta(t.pending[0..cut].clone())]
+        t.pending = t.pending[cut..].clone()
+        return out
+    }
+    std.mem.take(mut t.held)
+}
+
+fn duration(ns: u64) -> str {
+    let s = ns / SECOND
+    if s < 60 { return "${s}s" }
+    let rest = s % 60
+    "${s / 60}m${if rest < 10 { "0" } else { "" }}${rest}s"
+}
+
+/// Only new bytes are estimated. A usage report from the provider replaces the estimates.
+fn Active.counts(t: Active) -> str { " (↑${estimate(t.usage.input, t.input_bytes)} ↓${estimate(t.usage.output, t.output_bytes)})" }
+
+priv fn estimate(total: u64, bytes: u64) -> str { if bytes == 0 { "$total" } else { "~${total + (bytes + 3) / 4}" } }
+
+fn Active.status(t: Active, w: u64, now: u64) -> str {
+    let elapsed = now - std.num.min(t.start, now)
+    let state = if t.stopping { "Stopping" }
+        else if now < t.retry_at { "Retrying in ${duration(t.retry_at - now + SECOND - 1)}" }
+        else if t.compacting { "Compacting" }
+        else if t.approval.is_some() { "Asking" }
+        else if t.command.len() > 0 || t.waiting { "Running" }
+        else if t.generating { "Generating" }
+        else { "Thinking" }
+    let dot = if t.approval.is_none() && elapsed / 500_000_000 % 2 != 0 { "  " } else { "• " }
+    let label = "$state (${duration(elapsed)})"
+    if t.background > 0 { label.push(" · ${t.background} background") }
+    let room = inner(w) - std.num.min(inner(w), label.str_width())
+    let counts = t.counts()
+    if counts.str_width() > room { counts = "" }
+    room -= counts.str_width()
+    if t.command.len() > 0 && t.approval.is_none() && !t.stopping && room > 6 { counts.push(" · ${clip(t.command, room - 3)}") }
+    "$dot${clip(label, inner(w))}${DIM.render(counts)}"
+}
+
+fn Active.prepare_tail(mut t: Active, w: u64) { t.tail = reply_lines(t.text.preview(inner(w)), w) }
+
+fn Active.resize(mut t: Active, w: u64) {
+    t.rows = reply_lines(t.lines, w)
+    t.prepare_tail(w)
+}
+
+/// Moves the call group above `lines`. Consecutive calls share one row until text follows them.
+fn Active.flush_calls(mut t: Active, lines: Vec<str>, w: u64) -> Vec<str> {
+    if t.calls.len() == 0 { return lines.clone() }
+    let out: Vec<str> = [call_row(t.calls, w), ""]
+    t.calls = []
+    out.append_cloned(lines)
+    out
+}
+
+/// Ends the text on screen, because something that is not text follows. Returns it as finished lines.
+fn Active.close_text(mut t: Active, w: u64) -> Vec<str> {
+    let lines = t.rows.clone()
+    lines.append_cloned(reply_lines(t.text.feed("", true, inner(w)), w))
+    t.rows = []
+    t.lines = []
+    t.tail = []
+    lines
+}
+
+priv fn end_blank(mut lines: Vec<str>) {
+    if lines.len() > 0 && lines[lines.len() - 1].len() > 0 { lines.push("") }
+}
+
+/// Applies one event and returns the lines that move to the terminal's scrollback.
+fn Active.receive(mut t: Active, e: agent.Event, w: u64, h: u64) -> Vec<str> {
+    if t.stopping { return [] }
+    t.retry_at = if e is .Retry { at, .. } { at } else { 0 }
+    match e {
+        .Compacting => { t.compacting = true },
+        .Retry { compacting, .. } => { t.compacting = t.compacting || compacting },
+        .Used { usage, context } => {
+            t.compacting = false
+            if context > 0 {
+                t.context_tokens = context
+                t.pending_bytes = 0
+            }
+            t.usage = usage.clone()
+            t.input_bytes = 0
+            t.output_bytes = 0
+        },
+        .Delta(text) => {
+            if t.compacting { t.output_bytes += text.len() } else { return t.add_text(text, w, h) }
+        },
+        .Ask { ask, command } => {
+            t.approval = .Some(ask)
+            t.command = command.clone()
+            return t.close_reply(w)
+        },
+        .Start { command, remaining } => {
+            t.command = if remaining > 1 { "$remaining parallel calls" } else { command.clone() }
+            return t.close_reply(w)
+        },
+        .Waiting => {
+            t.waiting = true
+            t.generating = false
+        },
+        .Result { command, text, ran: ok, background, remaining } => {
+            t.approval = .None
+            t.command = ""
+            if background {
+                t.background += 1
+                return t.report(["  ${DIM.render(clip("Running in background · $command", inner(w)))}"], w)
+            }
+            t.input_bytes += text.len()
+            t.pending_bytes += text.len()
+            t.calls.push(ran(command, text, ok))
+            t.waiting = remaining > 0
+            t.generating = false
+        },
+        .Settled { command, text } => {
+            t.background -= std.num.min(t.background, 1)
+            t.waiting = false
+            t.pending_bytes += text.len()
+            let status = text.split("\n")[0].clone()
+            let style = if status == "exit 0" { DIM } else { WARN }
+            return t.report(["  ${style.render(clip("Background · $status · $command", inner(w)))}"], w)
+        },
+        .Steered(text) => {
+            let size = text.len()
+            if t.steering is .Some(s) { size += s.files.len() }
+            t.pending_bytes += size
+            t.input_bytes += size
+            t.steering = .None
+            t.waiting = false
+            return t.report([question(text, w)], w)
+        },
+        .Finished { .. } => {},
+    }
+    []
+}
+
+/// Prints a line of its own between the text and calls around it.
+fn Active.report(mut t: Active, extra: Vec<str>, w: u64) -> Vec<str> {
+    let text = t.close_text(w)
+    let lines = t.flush_calls(text, w)
+    t.command = ""
+    t.approval = .None
+    t.generating = false
+    end_blank(mut lines)
+    lines.append_cloned(extra)
+    lines.push("")
+    lines
+}
+
+fn Active.close_reply(mut t: Active, w: u64) -> Vec<str> {
+    t.generating = false
+    let lines = t.close_text(w)
+    end_blank(mut lines)
+    lines
+}
+
+fn Active.add_text(mut t: Active, delta: str, w: u64, h: u64) -> Vec<str> {
+    t.pending_bytes += delta.len()
+    t.output_bytes += delta.len()
+    let text = delta.clone()
+    if text.trim().len() > 0 { t.generating = true }
+    if t.calls.len() > 0 {
+        // Blank text between two commands does not end their group.
+        if text.trim().len() == 0 { return [] }
+        text = text[text.skip_bytes(0, |b| b == 13 || b == 10)..].clone()
+    }
+    let was_held = t.text.hold_row()
+    let lines = t.text.feed(text, false, inner(w))
+    if !was_held || !t.text.hold_row() || lines.len() > 0 || text.contains("\n") { t.prepare_tail(w) }
+    t.lines.append_cloned(lines)
+    t.rows.append_cloned(reply_lines(lines, w))
+    // Keep the last lines unwrapped until they move to the scrollback, so that a new width can reflow them.
+    let limit = std.num.clamp(h, 14, 28) - 12
+    let out: Vec<str> = []
+    if t.rows.len() > limit {
+        let cut = t.lines.len()
+        let keep: u64 = 0
+        while cut > 0 {
+            let n = reply_lines([t.lines[cut - 1].clone()], w).len()
+            if keep + n > limit / 2 { break }
+            keep += n
+            cut -= 1
+        }
+        let split = t.rows.len() - keep
+        out = t.rows.slice(0, split)
+        t.rows = t.rows.slice(split, t.rows.len())
+        t.lines = t.lines.slice(cut, t.lines.len())
+    }
+    t.flush_calls(out, w)
+}
+
+/// The last lines of a turn: the rest of the text, any problem, and a summary. `done` means
+/// that the model finished its reply.
+fn Active.finish(mut t: Active, turn: agent.Turn, done: bool, problem: str, w: u64, now: u64) -> Vec<str> {
+    let lines = t.rows.clone()
+    if t.stopping || !done { lines.append_cloned(t.tail) }
+    else { lines.append_cloned(reply_lines(t.text.feed("", true, inner(w)), w)) }
+    lines = t.flush_calls(lines, w)
+    if problem.len() > 0 && !t.stopping { lines.append_cloned(reply_lines([WARN.render(clean(problem))], w)) }
+    let known = turn.usage.input + turn.usage.output > 0 && !t.stopping && done
+    let summary = "${duration(now - std.num.min(t.start, now))}${if known { " (↑${turn.usage.input} ↓${turn.usage.output})" } else { t.counts() }}"
+    if turn.runs > 0 { summary = "Ran ${turn.runs} command${if turn.runs == 1 { "" } else { "s" }} · $summary" }
+    if t.stopping { summary = "Stopped  ·  $summary" }
+    else if turn.compacted && done { summary = "Context compacted · $summary" }
+    end_blank(mut lines)
+    lines.push("  ${DIM.render(clip(summary, inner(w)))}")
+    lines
+}
+
+/// A command as plain ASCII, so that no character can hide what it does.
+fn quote_ascii(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 9 { out.push("\\t") }
+        else if c == 13 { out.push("\\r") }
+        else if c < 32 || c == 127 { out.push("\\x${std.text.fmt_hex_u64(c.to_u64(), 2)}") }
+        else if c < 127 { out.push_char(c) }
+        else if c < 65536 { out.push("\\u${std.text.fmt_hex_u64(c.to_u64(), 4)}") }
+        else { out.push("\\U${std.text.fmt_hex_u64(c.to_u64(), 8)}") }
+    }
+    out.push("\"")
+    out
+}
+
+/// True when the whole command fits on screen. Only then can the user allow it.
+fn Active.can_allow(t: Active, w: u64, h: u64) -> bool { h > 13 && w > 6 && quote_ascii(t.command).len() <= (h - 13) * (w - 6) }
+
+/// `long` when it fits, or the first shorter form that does.
+priv fn fitting(forms: Vec<str>, w: u64) -> str {
+    for f in forms {
+        if f.str_width() <= inner(w) { return f.clone() }
+    }
+    clip(forms[forms.len() - 1], inner(w))
+}
+
+fn Active.display(t: Active, w: u64, h: u64, now: u64) -> str {
+    if t.approval.is_some() {
+        let command = quote_ascii(t.command)
+        let label = fitting(["ctrl+y allow once    n deny    esc twice to stop", "ctrl+y allow   n deny", "ctrl+y / n"], w)
+        if !t.can_allow(w, h) {
+            label = fitting(["Resize to review or press n to deny.", "Resize or n to deny"], w)
+            command = clip(command, std.num.max(w, 6) - 5)
+        }
+        let parts: Vec<str> = [t.status(w, now), "  ${WARN.render(fitting(["Run outside the sandbox?", "Unsandboxed Bash?"], w))}"]
+        while command.len() > 0 {
+            let n = command.floor_char_boundary(std.num.min(inner(w), command.len()))
+            n = std.num.max(n, command.decode_char(0).len)
+            parts.push("  ${BOLD.render(command[0..n])}")
+            command = command[n..].clone()
+        }
+        parts.push("  ${DIM.render(label)}\n")
+        return std.text.join(parts, "\n")
+    }
+    let rows = t.rows.clone()
+    rows.append_cloned(t.tail)
+    let body = ""
+    if rows.len() > 0 {
+        let from = rows.len() - std.num.min(rows.len(), std.num.max(h, 12) - 11)
+        body = "${std.text.join(rows.slice(from, rows.len()), "\n")}\n\n"
+    } else if t.calls.len() > 0 && t.command.len() == 0 { body = "${call_row(t.calls, w)}\n\n" }
+    "$body${t.status(w, now)}\n"
+}

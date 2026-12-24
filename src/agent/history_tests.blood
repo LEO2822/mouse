@@ -1,5 +1,12 @@
 namespace agent
 
+/// A turn with these roles and texts, for the tests of the app.
+fn test_turn(messages: Vec<(str, str)>) -> Turn {
+    let t = Turn {}
+    for (role, text) in messages { t.messages.push(say(role, text)) }
+    t
+}
+
 test "history stays within its limit and resumes" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("mouse-history")?
