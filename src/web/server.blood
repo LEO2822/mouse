@@ -1,0 +1,78 @@
+namespace web
+
+/// A request that reached a loopback listener.
+pub struct Incoming {
+    pub method: str
+    pub path: str
+    pub head: str
+    pub body: str
+}
+
+/// Listens on a free loopback port. Other machines cannot connect.
+pub fn listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let ready = try std.sys.Net.set_nonblocking(fd, true)
+    if ready is .Err(e) {
+        std.sys.Net.close_quiet(move fd)
+        fail std.sys.io(e.kind, e.path)
+    }
+    fd
+}
+
+pub fn address(listener: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+}
+
+/// Reads one request. Gives up after five seconds, at 1 MiB, or when `stop` reaches `id`.
+pub fn receive(client: std.os.Fd, stop: base.Stop, id: u64) -> Option<Incoming> needs { std.sys.Net, std.sys.Clock } {
+    let raw = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + 5_000_000_000
+    let _ = try std.sys.Net.set_nonblocking(client, true)
+    loop {
+        if stop.hit(id) || std.sys.Clock.now() > until || raw.len() > 1048576 { return .None }
+        let got = try std.sys.Net.recv(client, mut raw)
+        match got {
+            .Ok(n) => if n == 0 { return .None },
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { return .None }
+                std.sys.Clock.sleep(std.time.millis(1))
+            },
+        }
+        let end = std.bytes.find(raw, 0, raw.len(), "\r\n\r\n")
+        if end == raw.len() { continue }
+        let head = std.text.from_utf8_lossy(raw.view_range(0, end))
+        let want: u64 = 0
+        for line in head.split("\r\n") {
+            let low = std.text.ascii_lower_str(line)
+            if low.starts_with("content-length:") { want = std.num.parse_u64(low[15..].trim()) ?? 0 }
+        }
+        if want > 1048576 { return .None }
+        if raw.len() < end + 4 + want { continue }
+        let first = head.split("\r\n")[0].split(" ")
+        if first.len() < 2 { return .None }
+        return .Some(Incoming {
+            method: first[0].clone(),
+            path: first[1].clone(),
+            head: head,
+            body: std.text.from_utf8_lossy(raw.view_range(end + 4, end + 4 + want)),
+        })
+    }
+}
+
+/// Sends all of `text`. False when the client left.
+pub fn send(client: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    let at: u64 = 0
+    while at < out.len() {
+        let got = try std.sys.Net.send_from(client, out, at)
+        match got {
+            .Ok(n) => at += n,
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { return false }
+                std.sys.Clock.sleep(std.time.millis(1))
+            },
+        }
+    }
+    true
+}

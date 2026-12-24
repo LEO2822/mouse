@@ -2,13 +2,6 @@ namespace demo
 
 // A small HTTP server on this machine for tests and the terminal demo. It is not part of Mouse itself.
 
-pub struct Request {
-    pub method: str
-    pub path: str
-    pub head: str
-    pub body: str
-}
-
 pub struct Chunk {
     pub text: str
     pub wait_ms: u64 = 0
@@ -25,29 +18,14 @@ pub struct Reply {
 
 pub fn Reply.text(s: str) -> Reply { Reply { chunks: [Chunk { text: s.clone() }] } }
 
-/// Listens on a free loopback port.
-pub fn listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
-    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
-    let ready = try std.sys.Net.set_nonblocking(fd, true)
-    if ready is .Err(e) {
-        std.sys.Net.close_quiet(move fd)
-        fail std.sys.io(e.kind, e.path)
-    }
-    fd
-}
-
-pub fn address(listener: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
-    "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
-}
-
 /// Answers one connection at a time until `stop` is cancelled. `answer` gets the number of the request, from 0.
-pub fn serve(listener: std.os.Fd, seen: std.sync.Channel<Request>, stop: base.Stop, answer: fn(u64, Request) -> Reply) needs { std.sys.Net, std.sys.Clock } {
+pub fn serve(listener: std.os.Fd, seen: std.sync.Channel<web.Incoming>, stop: base.Stop, answer: fn(u64, web.Incoming) -> Reply) needs { std.sys.Net, std.sys.Clock } {
     let count: u64 = 0
     while !stop.hit(1) {
         let accepted = try std.sys.Net.accept_nonblocking(listener)
         match move accepted {
             .Ok(client) => {
-                if read_request(client, stop) is .Some(r) {
+                if web.receive(client, stop, 1) is .Some(r) {
                     let reply = answer(count, r)
                     count += 1
                     let _ = seen.try_send(r.clone())
@@ -57,39 +35,6 @@ pub fn serve(listener: std.os.Fd, seen: std.sync.Channel<Request>, stop: base.St
             },
             .Err(_) => std.sys.Clock.sleep(std.time.millis(2)),
         }
-    }
-}
-
-priv fn read_request(client: std.os.Fd, stop: base.Stop) -> Option<Request> needs { std.sys.Net, std.sys.Clock } {
-    let raw = std.bytes.Bytes.new()
-    let _ = try std.sys.Net.set_nonblocking(client, true)
-    loop {
-        if stop.hit(1) { return .None }
-        let got = try std.sys.Net.recv(client, mut raw)
-        match got {
-            .Ok(n) => if n == 0 { return .None },
-            .Err(e) => {
-                if !(e.kind is .WouldBlock) { return .None }
-                std.sys.Clock.sleep(std.time.millis(1))
-            },
-        }
-        let end = std.bytes.find(raw, 0, raw.len(), "\r\n\r\n")
-        if end == raw.len() { continue }
-        let head = std.text.from_utf8_lossy(raw.view_range(0, end))
-        let want: u64 = 0
-        for line in head.split("\r\n") {
-            let low = std.text.ascii_lower_str(line)
-            if low.starts_with("content-length:") { want = std.num.parse_u64(low[15..].trim()) ?? 0 }
-        }
-        if raw.len() < end + 4 + want { continue }
-        let first = head.split("\r\n")[0].split(" ")
-        if first.len() < 2 { return .None }
-        return .Some(Request {
-            method: first[0].clone(),
-            path: first[1].clone(),
-            head: head,
-            body: std.text.from_utf8_lossy(raw.view_range(end + 4, end + 4 + want)),
-        })
     }
 }
 
@@ -111,26 +56,9 @@ priv fn gone(client: std.os.Fd, stop: base.Stop, wait_ms: u64) -> bool needs { s
 
 priv fn respond(client: std.os.Fd, reply: Reply, stop: base.Stop) needs { std.sys.Net, std.sys.Clock } {
     let head = "HTTP/1.1 ${web.status_text(reply.status)}\r\nConnection: close\r\n${reply.head}\r\n"
-    if !send(client, head) { return }
+    if !web.send(client, head) { return }
     for c in reply.chunks {
-        if !send(client, c.text) || gone(client, stop, c.wait_ms) { return }
+        if !web.send(client, c.text) || gone(client, stop, c.wait_ms) { return }
     }
     while reply.hang && !gone(client, stop, 50) {}
-}
-
-priv fn send(client: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Clock } {
-    let out = std.bytes.Bytes.new()
-    out.push_str(text)
-    let at: u64 = 0
-    while at < out.len() {
-        let got = try std.sys.Net.send_from(client, out, at)
-        match got {
-            .Ok(n) => at += n,
-            .Err(e) => {
-                if !(e.kind is .WouldBlock) { return false }
-                std.sys.Clock.sleep(std.time.millis(1))
-            },
-        }
-    }
-    true
 }

@@ -1,6 +1,6 @@
 namespace web
 
-priv fn sample(n: u64, r: demo.Request) -> demo.Reply {
+priv fn sample(n: u64, r: Incoming) -> demo.Reply {
     match n {
         0 => demo.Reply { status: 503, head: "Retry-After: 7\r\n" },
         1 => demo.Reply.text("${r.method} ${r.path} ${r.body.len()}"),
@@ -41,9 +41,9 @@ priv fn exchange(url: str, stop: base.Stop) -> str needs { std.sys.Host } fails 
 
 test "requests reach a server through curl and can be abandoned" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let listener = demo.listen()?
-        let url = demo.address(listener) ?? ""
-        let seen = std.sync.Channel.new<demo.Request>(16)
+        let listener = listen()?
+        let url = address(listener) ?? ""
+        let seen = std.sync.Channel.new<Incoming>(16)
         let stop = base.Stop.new()
         let closing = base.Stop.new()
         let result = ""
@@ -53,7 +53,7 @@ test "requests reach a server through curl and can be abandoned" {
             closing.cancel(1)
             std.tasks.Task.join_ok(move t)
         }
-        let bodies: Vec<demo.Request> = []
+        let bodies: Vec<Incoming> = []
         let _ = seen.drain(mut bodies)
         std.sync.Channel.release(move seen)
         base.Stop.release(move stop)
