@@ -21,3 +21,15 @@ pub fn run_tool(program: str, args: Vec<str>, input: str) -> Ran needs { std.sys
     }
     Ran { code: code, out: done.stdout.clone() }
 }
+
+/// Sends `input` to a tool and ignores its output. xclip stays in the background and would hold a pipe open.
+pub fn feed_tool(program: str, args: Vec<str>, input: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { .. } => return false }
+    let wrote = try child.write_all(input)
+    child.close_stdin()
+    let done = try std.sys.IoChild.close(move child)
+    wrote is .Ok(_) && done is .Ok(d) && d.status is .Code(0)
+}

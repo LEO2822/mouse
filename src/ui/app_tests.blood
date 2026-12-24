@@ -1,0 +1,586 @@
+namespace ui
+
+// Drives the app without a terminal: keys and events go in, the view and orders come out.
+
+priv fn test_app(dir: str) -> App needs { base.Work } fails { base.Fault } {
+    let m = App.open(auth.test_store(dir)?, "project")?
+    m.popup = Menu {}
+    m
+}
+
+priv fn start_turn(mut m: App) {
+    m.config.provider = "test"
+    m.last_id += 1
+    m.turn = Active { id: m.last_id, start: m.now, submission: Submission { text: "" } }
+}
+
+/// An app with a running turn.
+priv fn busy_app(dir: str) -> App needs { base.Work } fails { base.Fault } {
+    let m = test_app(dir)?
+    start_turn(mut m)
+    m
+}
+
+priv fn press(mut m: App, keys: str) needs { base.Work } { for k in keys.split(" ") { m.key(k, "") } }
+
+/// Sends an event and lets all of its text appear.
+priv fn show(mut m: App, e: agent.Event) needs { base.Work } {
+    m.event(e)
+    m.now += SECOND
+    m.play()
+    m.play()
+}
+
+priv fn end_with(mut m: App, text: str) needs { base.Work } { show(mut m, .Finished(agent.Outcome { turn: reply(text), fault: .None })) }
+priv fn fail_with(mut m: App, f: base.Fault) needs { base.Work } { show(mut m, .Finished(agent.Outcome { turn: agent.test_turn([]), fault: .Some(f.clone()) })) }
+priv fn reply(text: str) -> agent.Turn { agent.test_turn([("assistant", text.clone())]) }
+
+priv fn seen(mut m: App) -> str needs { std.sys.Clock } { plain(m.view()) }
+
+/// Takes the orders as words.
+priv fn orders(mut m: App) -> str {
+    let names: Vec<str> = []
+    for o in m.orders {
+        names.push(match o {
+            .Turn { job } => "turn ${job.text}",
+            .Side { job } => match job {
+                .Connect { name, .. } => "connect $name",
+                .Files { .. } => "files",
+                .Copy { text, .. } => "copy $text",
+                .Paste => "paste",
+            },
+            .StopTurn { id } => "stop $id",
+            .StopSide { id } => "stop side $id",
+            .Steer { message } => "steer ${message.text}",
+            .Answer { answer } => "answer ${answer.ok}",
+            .ClearScreen => "clear",
+            .Quit => "quit",
+        })
+    }
+    m.orders = []
+    std.text.join(names, "|")
+}
+
+priv fn a_model(id: str, label: str, efforts: Vec<str>) -> agent.Model { agent.Model { id: id.clone(), label: label.clone(), efforts: efforts.clone(), context: 0 } }
+
+/// Answers a model request as the worker would.
+priv fn catalog(mut m: App, name: str, list: Vec<agent.Model>) needs { base.Work } {
+    m.busy = m.fresh_id()
+    m.selected_provider = name.clone()
+    m.news(.Catalog { id: m.busy, name: name.clone(), list: list.clone(), fault: .None })
+}
+
+test "a streamed reply reflows at every width" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        let answer = "Before you run the tests, save your changes."
+        show(mut m, .Delta("$answer\nNext"))
+        m.paste("draft")
+        for w in [28u64, 96, 42, 80] {
+            m.resize(w, 24)
+            let view = seen(mut m)
+            assert widest(view) < w
+            assert view.contains("draft") && view.contains("Next")
+            assert view.contains(answer) == (w >= answer.len() + 3)
+        }
+    }
+}
+
+test "menus, modes, steering and interruption work from the keyboard" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = App.open(auth.test_store(t.path())?, "project")?
+        assert seen(mut m).contains("Welcome to Mouse")
+        press(mut m, "down")
+        assert m.popup.pos == 1
+        catalog(mut m, auth.CHAT, [a_model("one", "First", []), a_model("two", "Second", [])])
+        m.paste("sec")
+        press(mut m, "enter")
+        assert m.config.model == "two" && m.config.provider == auth.CHAT
+        m.paste("/mode")
+        press(mut m, "enter")
+        assert m.popup.title == MODES
+        press(mut m, "down enter")
+        assert m.config.mode == .Auto
+        start_turn(mut m)
+        show(mut m, .Delta("streaming"))
+        m.paste("my next prompt")
+        press(mut m, "enter")
+        assert seen(mut m).contains("my next prompt")
+        assert orders(mut m) == "steer my next prompt"
+        press(mut m, "esc")
+        assert seen(mut m).contains("esc again to interrupt") && orders(mut m) == ""
+        press(mut m, "esc")
+        assert orders(mut m) == "stop ${m.turn.id}"
+        fail_with(mut m, .Cancelled)
+        assert m.prompt.text == "my next prompt"
+        press(mut m, "alt+enter")
+        m.paste("second line")
+        assert m.prompt.text == "my next prompt\nsecond line"
+    }
+}
+
+test "only two escape presses in a row stop a turn" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        press(mut m, "esc")
+        m.now += 2 * SECOND
+        press(mut m, "esc")
+        m.paste("draft")
+        press(mut m, "esc")
+        assert orders(mut m) == ""
+        end_with(mut m, "ok")
+        assert !m.running()
+        m.interrupt_until = m.now + SECOND
+        press(mut m, "esc")
+        assert m.prompt.text == "draft"
+        press(mut m, "esc")
+        assert m.prompt.text == ""
+        start_turn(mut m)
+        show(mut m, .Ask { ask: 1, command: "pwd" })
+        press(mut m, "ctrl+c")
+        assert m.turn.stopping && orders(mut m) == "stop ${m.turn.id}"
+        fail_with(mut m, .Cancelled)
+        press(mut m, "ctrl+c")
+        assert orders(mut m) == "quit"
+    }
+}
+
+test "the view always shows the latest preview" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        m.paste("my draft")
+        for delta in ["**A", " title**\n", "| X | Y |\n| - | - |\n", "| One | A ", "longer ", "word |", "\n| Two | B |\n", "\nAfter"] {
+            show(mut m, .Delta(delta.clone()))
+            for w in [m.width, 28, 80] {
+                if w != m.width { m.resize(w, 36) }
+                let view = m.view()
+                assert view.contains(glue(reply_lines(m.turn.text.preview(inner(w)), w))) && view.contains("my draft")
+            }
+        }
+        show(mut m, .Start { command: "pwd", remaining: 0 })
+        assert !seen(mut m).contains("After")
+    }
+}
+
+test "clear keeps the session and copy takes the last reply" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        m.command("/copy")
+        assert m.notice == "No reply to copy" && orders(mut m) == ""
+        m.prompts.add("hello")
+        let text = "**hello**\n\n`test`"
+        m.history.append(agent.test_turn([("tool", "output"), ("assistant", text.clone())]))?
+        m.paste("/clear")
+        press(mut m, "enter")
+        assert orders(mut m) == "clear" && m.prompts.items.len() == 1 && m.history.messages().len() == 2 && m.prompt.text == ""
+        m.command("/new")
+        assert m.history.last_reply == ""
+        m.command("/resume")
+        let summary = reply("summary")
+        summary.compacted = true
+        m.history.append(summary)?
+        m.command("/copy")
+        assert orders(mut m) == "copy $text"
+        m.news(.Copied { reply: true, ok: true })
+        assert m.notice == "Copied last reply"
+        m.news(.Copied { reply: true, ok: false })
+        assert m.notice == "Clipboard unavailable"
+    }
+}
+
+test "the effort of a model survives a restart" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        let list: Vec<agent.Model> = [a_model("one", "First", ["low", "high"]), a_model("two", "Second", [])]
+        catalog(mut m, auth.ROUTER, list)
+        press(mut m, "enter")
+        m.paste("/effort")
+        press(mut m, "enter")
+        assert m.popup.title == EFFORTS && m.popup.items.len() == 3
+        press(mut m, "down enter")
+        assert m.provider().effort == "low" && seen(mut m).contains("one · low")
+
+        let again = test_app(t.path())?
+        assert again.provider().effort == "low"
+        again.command("/effort")
+        assert orders(mut again) == "connect ${auth.ROUTER}"
+        catalog(mut again, auth.ROUTER, list)
+        assert again.popup.pos == 1 && again.popup.title == EFFORTS
+        press(mut again, "up enter")
+        assert again.provider().effort == ""
+
+        catalog(mut m, auth.ROUTER, list)
+        press(mut m, "down enter")
+        m.paste("/effort")
+        press(mut m, "enter")
+        assert m.config.effort == "" && m.popup.title == "" && m.notice.contains("no reasoning")
+    }
+}
+
+test "the model list can choose an effort too" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        m.config.provider = auth.CHAT
+        m.config.model = "old"
+        catalog(mut m, auth.ROUTER, [a_model("first", "First", []), a_model("two", "Second", ["low", "high"])])
+        m.paste("sec")
+        press(mut m, "right")
+        assert m.popup.title == EFFORTS && m.config.model == "old" && m.config.provider == auth.CHAT
+        press(mut m, "down esc")
+        assert m.prompt.text == "sec" && m.popup.title == MODELS && m.config.model == "old" && m.config.effort == ""
+        press(mut m, "right up enter")
+        assert m.config.model == "two" && m.config.provider == auth.ROUTER && m.config.effort == "high"
+    }
+}
+
+/// Selects a model that offers `levels`.
+priv fn use_model(mut m: App, provider: str, id: str, levels: Vec<str>) needs { base.Work } {
+    m.selected_provider = provider.clone()
+    m.catalog = [a_model(id, id, levels)]
+    m.choose(MODELS, choice(id, id, ""))
+}
+
+test "efforts belong to one provider and model" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        use_model(mut m, auth.ROUTER, "one", ["ultra"])
+        m.choose(EFFORTS, choice("ultra", "", ""))
+        use_model(mut m, auth.CHAT, "one", ["ultra", "low"])
+        assert m.config.effort == ""
+        m.choose(EFFORTS, choice("low", "", ""))
+        use_model(mut m, auth.CHAT, "two", ["low"])
+        m = test_app(t.path())?
+        use_model(mut m, auth.ROUTER, "one", ["ultra"])
+        assert m.config.effort == "ultra"
+        use_model(mut m, auth.CHAT, "one", ["low"])
+        assert m.config.effort == "low"
+        m.choose(EFFORTS, choice("", "", ""))
+        m = test_app(t.path())?
+        use_model(mut m, auth.CHAT, "one", ["low"])
+        assert m.config.effort == ""
+        use_model(mut m, auth.ROUTER, "one", ["low"])
+        assert m.config.effort == ""
+    }
+}
+
+test "the file list completes paths and ignores old results" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        let paths: Vec<str> = ["main.go", "my notes.txt"]
+        m.paste("Read @")
+        let first = m.files.id
+        m.paste("m")
+        m.news(.Files { id: first, paths: paths.clone() })
+        assert seen(mut m).contains("Attach file")
+        press(mut m, "down tab")
+        assert m.prompt.text == "Read @\"my notes.txt\" " && seen(mut m).contains("Attach · my notes.txt")
+        m.paste("@ma")
+        m.news(.Files { id: first, paths: paths.clone() })
+        assert m.files.rows.len() == 0
+        m.news(.Files { id: m.files.id, paths: paths.clone() })
+        press(mut m, "esc")
+        assert m.prompt.text.ends_with("@ma") && m.files.id == 0 && !m.turn.stopping
+        m.paste("in.go")
+        m.news(.Files { id: m.files.id, paths: paths.clone() })
+        assert m.files.rows.len() == 0
+        m.prompt.set("漢字  here\nnext")
+        m.prompt.go("漢字 ".len())
+        m.paste("@m")
+        m.news(.Files { id: m.files.id, paths: paths.clone() })
+        press(mut m, "enter")
+        assert m.prompt.text == "漢字 @main.go here\nnext" && m.prompt.at == "漢字 @main.go".len()
+    }
+}
+
+test "attached files are read once and stay out of view and history" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        m.dir = std.path.join(t.path(), "work")
+        base.make_private_dir(m.dir)?
+        let prompt = "Read @\"a file\" @main.go, @main.go. me@here.com @@skip"
+        let named: Vec<str> = ["a file", "main.go"]
+        assert mentions(prompt) == named
+        base.write_private(std.path.join(m.dir, "main.go"), "first version")?
+        m.prompt.set(prompt)
+        m.follow_up(false)
+        assert m.notice.len() > 0 && m.queue.len() == 0 && m.prompt.text == prompt
+        base.write_private(std.path.join(m.dir, "a file"), "notes")?
+        m.follow_up(false)
+        base.write_private(std.path.join(m.dir, "main.go"), "edited")?
+        let files = m.queue[0].files.clone()
+        assert files.contains("first version") && files.contains("notes") && !seen(mut m).contains("first version")
+
+        let job = TurnJob { id: 1, provider: m.provider(), dir: m.dir.clone(), mode: .Auto, text: prompt.clone(), files: files.clone(), compact: false, history: [] }
+        let turn = agent.test_turn([("user", "$prompt$files")])
+        turn.context_tokens = 400
+        let kept = without_files(agent.Outcome { turn: turn, fault: .None }, job).turn
+        assert kept.messages[0].text == prompt && kept.context_tokens == 0
+
+        base.write_private(std.path.join(m.dir, "main.go"), "a".repeat(FILE_BYTES))?
+        base.write_private(std.path.join(m.dir, "a file"), "b".repeat(FILE_BYTES))?
+        let large = try attach(m.dir, named)
+        assert large is .Err(_)
+        base.write_private(std.path.join(m.dir, ".gitignore"), "main.go\n")?
+        assert base.run_tool("git", ["init", "-q", m.dir.clone()], "")?.code == 0
+        end_with(mut m, "ok")
+        fail_with(mut m, .Cancelled)
+        m.prompt.set("@main.go")
+        let _ = orders(mut m)
+        press(mut m, "enter")
+        assert !m.running() && m.notice.contains("ignored") && m.prompt.text == "@main.go" && orders(mut m) == ""
+    }
+}
+
+test "queued prompts run in order and leave the draft alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        m.paste("one")
+        press(mut m, "ctrl+t")
+        m.paste("second")
+        press(mut m, "ctrl+t")
+        assert seen(mut m).contains("2 queued")
+        press(mut m, "ctrl+g")
+        assert m.prompt.text == "second" && m.queue.len() == 1
+        m.paste(" edited")
+        press(mut m, "ctrl+t")
+        m.prompt.set("new draft")
+        for want in ["one", "second edited"] {
+            end_with(mut m, "reply")
+            assert m.running() && orders(mut m) == "turn $want"
+            assert m.prompts.items[m.prompts.items.len() - 1] == want && m.prompt.text == "new draft"
+        }
+        end_with(mut m, "reply")
+        assert !m.running() && m.prompt.text == "new draft"
+    }
+}
+
+test "a failure gives queued prompts back and an answer never queues" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        m.prompt.set("/new")
+        m.follow_up(false)
+        assert m.queue.len() == 0 && m.prompt.text == "/new"
+        show(mut m, .Ask { ask: 7, command: "pwd" })
+        m.prompt.set("first")
+        press(mut m, "enter")
+        assert orders(mut m) == "answer false" && m.queue.len() == 0
+        m.follow_up(false)
+        m.prompt.set("second")
+        m.follow_up(false)
+        fail_with(mut m, base.message("failure"))
+        assert !m.running() && m.prompt.text == "first" && m.queue.len() == 0 && m.prompts.items[0] == "second"
+        assert m.notice.contains("Queue stopped") && glue(m.printed).contains("failure")
+    }
+}
+
+test "arrows recall prompts and keep every edit" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        m.config.provider = auth.ROUTER
+        for s in ["hello", "tool", "tool"] {
+            m.paste(s)
+            press(mut m, "enter")
+            end_with(mut m, "ok")
+        }
+        m.paste("draft")
+        for (key, text, at) in [
+            ("up", "draft", 0u64), ("up", "tool", 4), ("!", "tool!", 5), ("up", "tool!", 0), ("up", "hello", 5), ("up", "hello", 0), ("up", "hello", 0),
+            ("down", "hello", 5), ("down", "tool!", 5), ("down", "draft", 5), ("down", "draft", 5), ("esc", "", 0), ("up", "tool", 4), ("down", "", 0),
+        ] {
+            m.key(key, if key == "!" { "!" } else { "" })
+            assert m.prompt.text == text && m.prompt.at == at
+        }
+    }
+}
+
+test "prompts of another session and secrets stay apart" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = App.open(auth.test_store(t.path())?, "project")?
+        m.prompts.add("first")
+        press(mut m, "down")
+        assert m.popup.pos == 1 && m.prompt.text == ""
+        m.popup = Menu {}
+        m.masked = true
+        press(mut m, "up")
+        assert m.prompt.text == "" && m.secret.text == ""
+        m.masked = false
+        m.history.append(agent.test_turn([("user", "saved"), ("tool", "private result"), ("assistant", "reply")]))?
+        m.command("/new")
+        assert m.prompts.items.len() == 0
+        m.command("/resume")
+        assert std.text.join(m.prompts.items, ",") == "saved" && !glue(m.printed).contains("private result")
+        start_turn(mut m)
+        press(mut m, "up")
+        assert m.prompt.text == "saved"
+    }
+}
+
+test "the stash saves, restores and deletes drafts" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        for text in ["first\n@notes.txt", "second"] {
+            m.paste(text)
+            press(mut m, "alt+s")
+            assert m.prompt.text == "" && m.queue.len() == 0
+        }
+        assert seen(mut m).contains("Stash 2")
+        press(mut m, "ctrl+s down")
+        m.paste("ignored")
+        press(mut m, "enter")
+        assert m.prompt.text == "first\n@notes.txt" && !m.stash.open && m.stash.items.len() == 1
+        m.prompt.set("")
+        press(mut m, "tab")
+        assert m.prompt.text == "second" && m.stash.items.len() == 0
+        press(mut m, "alt+s alt+s")
+        show(mut m, .Ask { ask: 1, command: "pwd" })
+        assert !m.stash.open && !seen(mut m).contains("Stash")
+        fail_with(mut m, .Cancelled)
+        m.paste("/stash")
+        press(mut m, "enter")
+        assert m.stash.open
+        press(mut m, "ctrl+d")
+        assert m.stash.items.len() == 0 && !m.stash.open
+        m.masked = true
+        m.paste("private")
+        press(mut m, "alt+s")
+        assert m.stash.items.len() == 0
+    }
+}
+
+test "a full stash keeps the draft" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        for _ in 0..STASH_LIMIT { m.stash.save("old")? }
+        m.prompt.set("keep this")
+        press(mut m, "alt+s")
+        assert m.stash.open && m.prompt.text == "keep this"
+        press(mut m, "ctrl+d esc alt+s")
+        assert m.stash.items.len() == STASH_LIMIT && m.prompt.text == ""
+        m.prompt.set("keep this")
+        press(mut m, "alt+s tab")
+        assert m.prompt.text == "keep this" && m.stash.items.len() == STASH_LIMIT
+    }
+}
+
+test "compact needs a history and a cancelled one changes nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        m.command("/compact")
+        assert orders(mut m) == "" && !m.running()
+        m.history.append(agent.test_turn([("user", "previous")]))?
+        m.command("/compact")
+        assert orders(mut m) == "turn /compact"
+        show(mut m, .Delta("summary text"))
+        let view = seen(mut m)
+        assert view.contains("Compacting") && !view.contains("summary text") && view.contains("↑~2 ↓~3")
+        press(mut m, "ctrl+c")
+        let late = reply("summary")
+        late.compacted = true
+        show(mut m, .Finished(agent.Outcome { turn: late, fault: .None }))
+        assert m.history.messages().len() == 1 && m.history.messages()[0].text == "previous"
+    }
+}
+
+test "the status shows how much of the context is used" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = test_app(t.path())?
+        m.selected_provider = "test"
+        m.catalog = [agent.Model { id: "example", label: "", efforts: [], context: 1000 }]
+        m.select_model(choice("example", "example", ""), "")
+        m = test_app(t.path())?
+        assert m.config.window == 1000
+        let hello = agent.test_turn([("user", "hello")])
+        hello.context_tokens = 300
+        m.history.append(hello)?
+        assert seen(mut m).contains("~30% context")
+        m.begin(Submission { text: "a".repeat(400) }, false)
+        assert seen(mut m).contains("~40% context")
+        show(mut m, .Used { usage: agent.Usage {}, context: 800 })
+        assert seen(mut m).contains("~80% context")
+        fail_with(mut m, .Cancelled)
+        m.config.window = 0
+        assert seen(mut m).contains("~300 tokens")
+        m.command("/new")
+        assert seen(mut m).contains("~0 tokens")
+        m.command("/resume")
+        assert seen(mut m).contains("~300 tokens")
+    }
+}
+
+test "a correction goes before the queue" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        m.prompt.set("later")
+        press(mut m, "ctrl+t")
+        m.prompt.set("redirect")
+        press(mut m, "enter")
+        assert m.queue.len() == 1 && seen(mut m).contains("Steering · redirect") && orders(mut m) == "steer redirect"
+        m.prompt.set("keep this")
+        show(mut m, .Steered("redirect"))
+        assert m.turn.steering.is_none() && m.prompts.items[0] == "redirect"
+        end_with(mut m, "ok")
+        assert m.prompts.items[1] == "later" && m.prompt.text == "keep this" && orders(mut m) == "turn later"
+    }
+}
+
+test "a correction waits for a compaction and can be taken back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-ui")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let m = busy_app(t.path())?
+        show(mut m, .Compacting)
+        m.prompt.set("redirect")
+        press(mut m, "enter up")
+        assert m.prompt.text == "redirect" && m.turn.steering.is_none() && orders(mut m) == ""
+        press(mut m, "enter")
+        m.prompt.set("later")
+        m.follow_up(false)
+        assert orders(mut m) == ""
+        end_with(mut m, "summary")
+        assert m.running() && m.prompts.items[0] == "redirect" && m.queue.len() == 1 && orders(mut m) == "turn redirect"
+        show(mut m, .Compacting)
+        m.prompt.set("again")
+        press(mut m, "enter")
+        assert orders(mut m) == ""
+        show(mut m, .Used { usage: agent.Usage {}, context: 10 })
+        assert orders(mut m) == "steer again"
+    }
+}

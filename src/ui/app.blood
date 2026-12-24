@@ -1,0 +1,634 @@
+namespace ui
+
+pub const VERSION: str = "0.2.0"
+const CONNECT_NS: u64 = 240_000_000_000
+const INTERRUPT_NS: u64 = 1_500_000_000
+const QUEUE_LIMIT: u64 = 8
+
+/// What the app asks the main loop to do. The app itself never starts work or draws.
+enum Order {
+    Turn { job: TurnJob }
+    Side { job: SideJob }
+    StopTurn { id: u64 }
+    StopSide { id: u64 }
+    Steer { message: agent.FollowUp }
+    Answer { answer: agent.Answer }
+    ClearScreen
+    Quit
+}
+
+pub struct App {
+    dir: str
+    store: auth.Store
+    config: Config
+    history: agent.History
+    steps: u64
+    commands: u64
+    /// Replaces the provider's address in the demo.
+    address: str = ""
+    prompt: Editor = Editor {}
+    secret: Editor = Editor { limit: SECRET_CHARS }
+    /// True while the user types a key.
+    masked: bool = false
+    prompts: Prompts = Prompts {}
+    popup: Menu = Menu {}
+    parent: Option<ModelChoice> = .None
+    selected_provider: str = ""
+    catalog: Vec<agent.Model> = []
+    width: u64 = 80
+    height: u64 = 24
+    /// The clock reading of this frame.
+    now: u64 = 0
+    notice: str = ""
+    last_id: u64 = 0
+    /// The number of the running connection. Zero means none.
+    busy: u64 = 0
+    busy_until: u64 = 0
+    /// The running turn. Its id is zero between turns.
+    turn: Active = Active { id: 0, start: 0, submission: Submission { text: "" } }
+    queue: Vec<Submission> = []
+    files: FileMenu = FileMenu {}
+    stash: Stash
+    interrupt_until: u64 = 0
+    /// Lines for the scrollback above the app.
+    printed: Vec<str> = []
+    orders: Vec<Order> = []
+}
+
+fn App.open(store: auth.Store, dir: str) -> App needs { base.Work } fails { base.Fault } {
+    base.make_private_dir(store.dir)?
+    let config = Config.load(store.dir)?
+    let history = agent.History.fresh(store.dir, dir, config.provider)?
+    let stash = Stash.at(store.dir, dir)
+    let loaded = try stash.reload()
+    let m = App { dir: dir.clone(), store: store.clone(), config: config, history: history, steps: agent.DEFAULT_STEPS, commands: agent.DEFAULT_COMMANDS, stash: stash, now: std.sys.Clock.now() }
+    m.resize(80, 24)
+    if loaded is .Err(_) { m.notice = "Could not load the stash" }
+    if m.config.provider.len() == 0 || m.config.model.len() == 0 { m.popup = provider_menu(true) }
+    m.print("${BOLD.render("mouse")}${DIM.render(" v$VERSION · /help for commands")}")
+    m
+}
+
+fn App.print(mut m: App, block: str) {
+    for line in block.split("\n") { m.printed.push(line.clone()) }
+}
+
+fn App.fresh_id(mut m: App) -> u64 {
+    m.last_id += 1
+    m.last_id
+}
+
+fn App.running(m: App) -> bool { m.turn.id > 0 }
+
+fn App.asking(m: App) -> bool { m.turn.id > 0 && m.turn.approval.is_some() }
+
+fn App.provider(m: App) -> agent.Provider {
+    let p = m.config.provider_with(m.store, m.history.tokens)
+    p.steps = m.steps
+    p.commands = m.commands
+    p.address = m.address.clone()
+    p
+}
+
+fn App.resize(mut m: App, w: u64, h: u64) {
+    m.width = std.num.max(w, 10)
+    m.height = std.num.max(h, 4)
+    m.prompt.width = std.num.max(m.width - 1, 6) - 2
+    m.secret.width = std.num.max(m.width, 8) - 4
+    if m.running() { m.turn.resize(m.width) }
+}
+
+/// Everything below the scrollback, as one string of lines.
+fn App.view(mut m: App) -> str needs { std.sys.Clock } {
+    m.prompt.scroll()
+    let w = m.width
+    let above = "\n"
+    let picker = if m.files.rows.len() > 0 && !m.asking() { m.files.render(w, m.height + 1 - std.num.min(m.height, m.prompt.height())) } else { "" }
+    let drafts = m.stash_view()
+    if m.running() {
+        let queue = m.queue_view()
+        let used = picker.count("\n") + drafts.count("\n") + queue.count("\n")
+        above = "${m.turn.display(w, m.height - std.num.min(m.height, used), m.now)}\n$queue"
+    }
+    above.push(drafts)
+    if m.notice.len() > 0 { above.push("  ${WARN.render(clip(m.notice, inner(w)))}\n") }
+    let field = if m.masked { m.secret.render_hidden() } else { m.prompt.render() }
+    if picker.len() > 0 { return "$above$field\n$picker" }
+    if m.popup.title.len() == 0 && !m.masked && !m.asking() {
+        let paths = mentions(m.prompt.text)
+        if paths.len() > 0 { above.push("  ${DIM.render(clip("Attach · ${std.text.join(paths, ", ")}", inner(w)))}\n") }
+    }
+    if m.popup.title.len() > 0 && m.busy == 0 && !m.masked && !m.running() {
+        if m.popup.title == PROVIDERS && m.config.provider.len() == 0 { above.push("  ${BOLD.render("Welcome to Mouse")}\n\n") }
+        let parent = if m.parent is .Some(p) { p.model.label.clone() } else { "" }
+        return "$above$field\n${m.popup.render(m.prompt.text, w, m.height + 1 - std.num.min(m.height, m.prompt.height()), parent)}"
+    }
+    "$above$field\n\n${m.status()}"
+}
+
+fn App.status(m: App) -> str {
+    let w = m.width
+    if m.busy > 0 { return DIM.render(clip("Connecting to ${m.selected_provider} · esc cancel", w - 1)) }
+    if m.masked { return DIM.render(clip("Paste OpenRouter key · enter save · esc back", w - 1)) }
+    let mode = m.config.mode.text()
+    let effort = clean(m.config.effort)
+    effort = if effort.len() > 0 && w > mode.len() + effort.len() + 10 { " · $effort" } else { "" }
+    let used = mode.len() + effort.str_width() + 4
+    let shown = if m.config.mode == .Full { WARN.render(mode) } else { mode }
+    let left = "$shown${DIM.render(" · ${clip(m.config.model, if w > used { w - used } else { 1 })}$effort")}"
+    let armed = m.now < m.interrupt_until
+    if armed && m.running() && !m.turn.stopping {
+        let hint = "esc again to interrupt"
+        if width(left) + hint.len() + 3 > w { return DIM.render(clip(hint, w - 1)) }
+        return "$left${" ".repeat(w - 1 - width(left) - hint.len())}${DIM.render(hint)}"
+    }
+    if !m.running() && m.config.provider.len() == 0 { return DIM.render("/provider to connect") }
+    if m.config.model.len() == 0 { return left }
+    let tokens = if m.running() && !m.turn.compacting { m.turn.context_tokens + (m.turn.pending_bytes + 3) / 4 } else { m.history.tokens }
+    let label = "~$tokens tokens"
+    let style = DIM
+    if m.config.window > 0 {
+        let share = 100 * tokens / m.config.window
+        label = if tokens > 0 && share == 0 { "<1% context" } else { "~$share% context" }
+        if share >= 80 { style = WARN }
+    }
+    if width(left) + label.len() + 3 > w { return left }
+    "$left${" ".repeat(w - 1 - width(left) - label.len())}${style.render(label)}"
+}
+
+fn App.queue_view(m: App) -> str {
+    if m.turn.approval.is_some() || m.turn.stopping { return "" }
+    let room = inner(m.width)
+    let out = ""
+    if m.turn.steering is .Some(s) {
+        let label = if m.turn.compacting { "After compaction · ↑ edit · " } else { "Steering · " }
+        out.push("  ${DIM.render(clip("$label${s.text}", room))}\n")
+    }
+    let n = m.queue.len()
+    if n > 0 { out.push("  ${DIM.render(clip("$n queued · ctrl+g edit last · ${m.queue[n - 1].text}", room))}\n") }
+    if m.prompt.text.len() > 0 && !m.stash.open && m.files.id == 0 { out.push("  ${DIM.render(clip("enter steer · ctrl+t queue · alt+s stash", room))}\n") }
+    out
+}
+
+fn App.stash_view(m: App) -> str needs { std.sys.Clock } {
+    if m.stash.items.len() == 0 || m.masked || m.popup.title.len() > 0 || m.busy > 0 || m.asking() { return "" }
+    m.stash.render(m.prompt.text.len() > 0, m.width, m.height)
+}
+
+/// Handles text that was pasted as a whole.
+fn App.paste(mut m: App, text: str) {
+    m.interrupt_until = 0
+    if m.stash.open || m.busy > 0 || m.asking() { return }
+    m.edit("", text)
+}
+
+/// Sends a key or text to the active field and updates the menus that depend on it.
+fn App.edit(mut m: App, key: str, text: str) {
+    if m.masked {
+        if key == "ctrl+v" { m.orders.push(.Side(.Paste)) }
+        else if !m.secret.key(key) { m.secret.insert(text.replace("\n", " ").replace("\r", " ")) }
+        return
+    }
+    let at = m.prompt.at
+    let before = m.prompt.text.clone()
+    if key == "ctrl+v" { m.orders.push(.Side(.Paste)) }
+    else if key == "ctrl+shift+c" {
+        let chosen = m.prompt.selected_text()
+        if chosen.len() > 0 { m.orders.push(.Side(.Copy { text: chosen, reply: false })) }
+    } else if !m.prompt.key(key) && text.len() > 0 { m.prompt.insert(text) }
+    if m.prompt.text == before {
+        if m.prompt.at != at || m.prompt.selection().is_some() { m.files = FileMenu {} }
+        return
+    }
+    m.notice = ""
+    m.popup.pos = 0
+    if !m.running() && (m.popup.title.len() == 0 || m.popup.title == COMMANDS) { m.popup = if is_command(m.prompt.text) { command_menu() } else { Menu {} } }
+    m.suggest_files()
+}
+
+priv fn is_command(text: str) -> bool { text.starts_with("/") && !text.contains(" ") && !text.contains("\n") }
+
+/// Opens, filters or closes the file list for the text before the cursor.
+fn App.suggest_files(mut m: App) {
+    let e = m.prompt.clone()
+    let line = e.text[e.line_start(e.at)..e.at].clone()
+    let mark = line.rfind("@") ?? line.len()
+    let open = !m.masked && m.popup.title.len() == 0 && mark < line.len() && (e.at == e.text.len() || e.text.byte(e.at) == ' ' || e.text.byte(e.at) == '\n')
+    let query = if open { line[mark + 1..].clone() } else { "" }
+    if open && mark > 0 { open = std.text.is_whitespace(line.decode_char(line.char_start_before(mark)).c) }
+    for c in query.chars() {
+        if std.text.is_whitespace(c) || c == '"' { open = false }
+    }
+    if !open {
+        m.files = FileMenu {}
+        return
+    }
+    if m.files.id > 0 {
+        m.files.filter(query)
+        return
+    }
+    m.files = FileMenu { id: m.fresh_id(), query: query }
+    m.orders.push(.Side(.Files { id: m.files.id, dir: m.dir.clone() }))
+}
+
+/// Handles a key while the file list is open. False when the key is for something else.
+fn App.file_key(mut m: App, key: str) -> bool {
+    if m.files.id == 0 || m.asking() { return false }
+    let n = m.files.rows.len()
+    if n > 0 {
+        match key {
+            "esc" => {
+                m.files = FileMenu {}
+                return true
+            },
+            "down" | "up" | "shift+tab" => {
+                m.files.pos = step(m.files.pos, n, key != "down")
+                return true
+            },
+            "tab" | "enter" => {
+                let path = m.files.rows[m.files.pos].clone()
+                if path.find_byte_from(0, |b| b == ' ' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?').is_some() || path.ends_with(".") || path.starts_with("@") { path = "\"$path\"" }
+                let at = m.prompt.at
+                if at == m.prompt.line_end(at) { path.push(" ") }
+                let from = at - m.files.query.len()
+                if m.prompt.text.char_count() + path.char_count() - m.files.query.char_count() > PROMPT_CHARS {
+                    m.notice = "Prompt too long"
+                    return true
+                }
+                m.prompt.replace_range(from, at, path)
+                m.files = FileMenu {}
+                m.notice = ""
+                return true
+            },
+            _ => {},
+        }
+    }
+    match key {
+        "enter" | "up" | "down" | "esc" | "ctrl+c" | "ctrl+g" | "left" | "right" | "home" | "end" => { m.files = FileMenu {} },
+        _ => {},
+    }
+    false
+}
+
+fn App.clear_prompt(mut m: App) {
+    m.prompts.reset()
+    m.prompt.set("")
+}
+
+/// Handles one key press. `text` is what the key types, if anything.
+fn App.key(mut m: App, key: str, text: str) needs { base.Work } {
+    let armed = m.now < m.interrupt_until
+    m.interrupt_until = 0
+    // The reply can end between two presses. Keep the next draft.
+    if key == "esc" && armed && !m.running() { return }
+    if m.busy > 0 {
+        if key == "esc" || key == "ctrl+c" { m.orders.push(.StopSide { id: m.busy }) }
+        return
+    }
+    if m.stash_key(key) || m.file_key(key) { return }
+    if m.running() && m.turn_key(key, armed) { return }
+    if m.parent is .Some(p) {
+        if key == "esc" || (key == "left" && m.prompt.text.len() == 0) {
+            m.popup = p.picker.clone()
+            m.prompt.set(p.query)
+            m.parent = .None
+            return
+        }
+    }
+    match key {
+        "right" => {
+            if m.popup.title == MODELS && m.prompt.at == m.prompt.text.len() {
+                m.pick_model_effort()
+                return
+            }
+        },
+        "ctrl+c" | "ctrl+d" => {
+            if !m.running() {
+                m.orders.push(.Quit)
+                return
+            }
+        },
+        "esc" => {
+            m.notice = ""
+            m.clear_prompt()
+            m.popup = if m.masked || (m.popup.title == MODELS && m.selected_provider != m.config.provider) { provider_menu(m.config.provider.len() == 0) } else { Menu {} }
+            m.masked = false
+            m.secret.set("")
+            return
+        },
+        "up" | "down" | "tab" | "shift+tab" => {
+            let back = key == "up" || key == "shift+tab"
+            if m.popup.title.len() > 0 {
+                m.popup.pos = step(m.popup.pos, m.popup.filter(m.prompt.text).len(), back)
+                return
+            }
+            if (key == "up" || key == "down") && !m.masked && m.prompts.browse(mut m.prompt, back) {
+                m.notice = ""
+                return
+            }
+        },
+        "shift+enter" | "alt+enter" | "ctrl+j" => {
+            if !m.masked && m.popup.title.len() == 0 { m.edit("enter", "") }
+            return
+        },
+        "enter" => {
+            m.submit()
+            return
+        },
+        _ => {},
+    }
+    m.edit(key, text)
+}
+
+/// Keys that have a meaning of their own while a turn runs.
+fn App.turn_key(mut m: App, key: str, armed: bool) -> bool needs { base.Work } {
+    if key == "esc" && !armed && !m.turn.stopping {
+        m.interrupt_until = m.now + INTERRUPT_NS
+        return true
+    }
+    if key == "esc" || key == "ctrl+c" {
+        m.turn.stopping = true
+        m.turn.approval = .None
+        m.orders.push(.StopTurn { id: m.turn.id })
+        return true
+    }
+    if m.turn.approval is .Some(ask) {
+        let yes = key == "ctrl+y" && m.turn.can_allow(m.width, m.height)
+        if yes || key == "n" || key == "enter" {
+            m.orders.push(.Answer { answer: agent.Answer { ask: ask, ok: yes } })
+            m.turn.approval = .None
+            m.turn.command = ""
+        }
+        return true
+    }
+    if key == "ctrl+g" && m.queue.len() > 0 {
+        m.edit_queued()
+        return true
+    }
+    if key == "up" && m.prompt.text.len() == 0 {
+        if m.turn.steering is .Some(s) {
+            if !m.turn.steer_sent {
+                m.prompts.reset()
+                m.prompt.set(s.text)
+                m.notice = ""
+                m.turn.steering = .None
+            }
+            return true
+        }
+    }
+    if key == "enter" || key == "ctrl+t" {
+        m.follow_up(key == "enter")
+        return true
+    }
+    false
+}
+
+/// Sends the prompt, or opens and uses a menu.
+fn App.submit(mut m: App) needs { base.Work } {
+    m.notice = ""
+    if m.masked {
+        let key = m.secret.text.trim()
+        if key.len() == 0 { return }
+        m.secret.set("")
+        m.masked = false
+        m.connect(auth.ROUTER, key, false)
+        return
+    }
+    let input = m.prompt.text.clone()
+    if m.popup.title.len() == 0 && is_command(input) { m.popup = command_menu() }
+    if m.popup.title.len() > 0 {
+        let rows = m.popup.filter(input)
+        if m.popup.pos >= rows.len() { return }
+        let row = rows[m.popup.pos].clone()
+        let title = m.popup.title.clone()
+        let parent = m.parent.clone()
+        m.popup = Menu {}
+        m.parent = .None
+        m.clear_prompt()
+        if parent is .Some(p) { m.select_model(p.model, row.id) } else { m.choose(title, row) }
+        return
+    }
+    if input.trim().len() == 0 { return }
+    if m.config.provider.len() == 0 {
+        m.popup = provider_menu(true)
+        m.prompt.set("")
+        return
+    }
+    let draft = m.prepare(input)
+    if draft is .Some(s) {
+        m.prompts.add(input)
+        m.prompt.set("")
+        m.begin(s, false)
+    }
+}
+
+/// Reads the files that `text` names. A problem becomes the notice and keeps the draft.
+fn App.prepare(mut m: App, text: str) -> Option<Submission> needs { base.Work } {
+    let got = try attach(m.dir, mentions(text))
+    match got {
+        .Ok(files) => .Some(Submission { text: text.clone(), files: files.clone() }),
+        .Err(e) => {
+            m.notice = clean(e.text())
+            .None
+        },
+    }
+}
+
+fn App.begin(mut m: App, s: Submission, compact: bool) {
+    let messages = m.history.messages()
+    let bytes = s.text.len() + s.files.len()
+    let size = bytes
+    if compact {
+        size = 0
+        for one in messages { size += one.text.len() }
+    }
+    let id = m.fresh_id()
+    m.turn = Active { id: id, start: m.now, submission: s.clone(), only_compact: compact, compacting: compact, input_bytes: size, context_tokens: m.history.tokens, pending_bytes: bytes }
+    m.files = FileMenu {}
+    m.print("\n${question(s.text, m.width)}\n")
+    m.orders.push(.Turn { job: TurnJob { id: id, provider: m.provider(), dir: m.dir.clone(), mode: m.config.mode.clone(), text: s.text.clone(), files: s.files.clone(), compact: compact, history: messages } })
+}
+
+/// Sends the draft to the running turn, or puts it behind that turn.
+fn App.follow_up(mut m: App, steer: bool) needs { base.Work } {
+    let text = m.prompt.text.clone()
+    if m.turn.stopping || text.trim().len() == 0 { return }
+    if text.trim().starts_with("/") {
+        m.notice = "Wait for the reply to finish before running a command"
+        return
+    }
+    if steer && m.turn.steering.is_some() {
+        m.notice = "Steering pending · ctrl+t to queue"
+        return
+    }
+    if !steer && m.queue.len() >= QUEUE_LIMIT {
+        m.notice = "Queue full · draft kept"
+        return
+    }
+    if m.prepare(text) is .Some(draft) {
+        if steer {
+            m.turn.steering = .Some(draft.clone())
+            m.turn.steer_sent = false
+            m.send_steering()
+        } else { m.queue.push(draft.clone()) }
+        m.files = FileMenu {}
+        m.clear_prompt()
+        m.notice = ""
+    }
+}
+
+/// Sends a correction as soon as the turn can use it. The user can still edit it during a compaction.
+fn App.send_steering(mut m: App) {
+    if m.turn.steer_sent || m.turn.compacting { return }
+    if m.turn.steering is .Some(s) {
+        m.orders.push(.Steer { message: agent.FollowUp { turn: m.turn.id, text: s.text.clone(), files: s.files.clone() } })
+        m.turn.steer_sent = true
+    }
+}
+
+fn App.edit_queued(mut m: App) {
+    if m.prompt.text.len() > 0 {
+        m.notice = "Clear the draft to edit a queued prompt"
+        return
+    }
+    let last = m.queue.len() - 1
+    m.prompts.reset()
+    m.prompt.set(m.queue[last].text)
+    m.queue.truncate(last)
+    m.notice = ""
+}
+
+/// Takes one event from the turn worker.
+fn App.event(mut m: App, e: agent.Event) needs { base.Work } {
+    for ready in m.turn.arrive(e, m.now) { m.apply(ready) }
+}
+
+/// Shows the next step of streamed text.
+fn App.play(mut m: App) needs { base.Work } {
+    if m.running() {
+        for ready in m.turn.play(m.now) { m.apply(ready) }
+    }
+    if m.busy > 0 && m.now > m.busy_until {
+        m.orders.push(.StopSide { id: m.busy })
+        m.busy_until = m.now + CONNECT_NS
+        m.notice = "Connecting took too long"
+    }
+}
+
+fn App.apply(mut m: App, e: agent.Event) needs { base.Work } {
+    if e is .Finished { outcome } {
+        m.finish_turn(outcome)
+        return
+    }
+    if !m.turn.stopping {
+        if e is .Steered(text) { m.prompts.add(text) }
+        if e is .Ask { .. } { m.stash.open = false }
+    }
+    for line in m.turn.receive(e, m.width, m.height) { m.printed.push(line.clone()) }
+    m.send_steering()
+}
+
+fn App.finish_turn(mut m: App, o: agent.Outcome) needs { base.Work } {
+    let done = o.fault.is_none()
+    let saved = false
+    let problem = if o.fault is .Some(f) { f.text() } else { "" }
+    if done && !m.turn.stopping {
+        let wrote = try m.history.append(o.turn)
+        if wrote is .Err(e) { problem = "History not saved: ${e.text()}" }
+        saved = wrote is .Ok(_)
+    }
+    let armed = m.now < m.interrupt_until
+    for line in m.turn.finish(o.turn, done, problem, m.width, m.now) { m.printed.push(line.clone()) }
+    m.notice = ""
+    // A late correction, or one held during compaction, goes first.
+    let waiting: Vec<Submission> = []
+    if m.turn.steering is .Some(s) { waiting.push(s.clone()) }
+    waiting.append_cloned(m.queue)
+    m.queue = []
+    m.turn = Active { id: 0, start: 0, submission: Submission { text: "" } }
+    if waiting.len() == 0 { return }
+    if saved && !armed {
+        m.queue = waiting.slice(1, waiting.len())
+        m.prompts.add(waiting[0].text)
+        m.begin(waiting[0].clone(), false)
+        return
+    }
+    let from: u64 = 0
+    if m.prompt.text.len() == 0 {
+        m.stash.open = false
+        m.prompt.set(waiting[0].text)
+        from = 1
+    }
+    for i in from..waiting.len() { m.prompts.add(waiting[i].text) }
+    if waiting.len() > from { m.notice = "Queue stopped · ↑ recall unsent prompts" }
+}
+
+fn App.show_stash(mut m: App) needs { base.Work } {
+    m.notice = ""
+    let loaded = try m.stash.reload()
+    if loaded is .Err(_) {
+        m.notice = "Could not load the stash"
+        return
+    }
+    m.stash.open = m.stash.items.len() > 0
+    if !m.stash.open { m.notice = "Stash empty · alt+s saves a draft" }
+}
+
+/// Handles a key for the stash. False when the key is for something else.
+fn App.stash_key(mut m: App, key: str) -> bool needs { base.Work } {
+    if m.masked || (m.popup.title.len() > 0 && m.popup.title != COMMANDS) || m.asking() { return false }
+    let restore = key == "enter" || key == "tab"
+    if !m.stash.open {
+        if key == "tab" && m.prompt.text.len() == 0 && m.stash.items.len() > 0 && m.popup.title.len() == 0 { m.stash.pos = 0 }
+        else if key == "alt+s" || key == "ctrl+s" {
+            if m.prompt.text.len() == 0 { m.show_stash() } else { m.stash_draft() }
+            return true
+        } else { return false }
+    }
+    let n = m.stash.items.len()
+    match key {
+        "up" | "shift+tab" => { m.stash.pos = step(m.stash.pos, n, true) },
+        "down" => { m.stash.pos = step(m.stash.pos, n, false) },
+        "enter" | "tab" | "delete" | "ctrl+d" => {
+            if restore && m.prompt.text.len() > 0 {
+                m.notice = "Stash your current draft first"
+                return true
+            }
+            let text = m.stash.items[m.stash.pos].text.clone()
+            let gone = try m.stash.remove()
+            if gone is .Err(_) {
+                m.show_stash()
+                m.notice = "Draft unavailable · stash refreshed"
+                return true
+            }
+            m.notice = ""
+            if restore {
+                m.stash.open = false
+                m.prompts.reset()
+                m.prompt.set(text)
+            }
+        },
+        "esc" | "ctrl+c" | "alt+s" | "ctrl+s" => {
+            m.stash.open = false
+            m.notice = ""
+        },
+        _ => {},
+    }
+    true
+}
+
+fn App.stash_draft(mut m: App) needs { base.Work } {
+    let saved = try m.stash.save(m.prompt.text)
+    if saved is .Err(e) {
+        if m.stash.open {
+            m.files = FileMenu {}
+            m.popup = Menu {}
+        }
+        m.notice = clean(e.text())
+        return
+    }
+    m.popup = Menu {}
+    m.files = FileMenu {}
+    m.clear_prompt()
+    m.notice = ""
+}
