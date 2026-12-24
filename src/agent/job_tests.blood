@@ -1,0 +1,106 @@
+namespace agent
+
+struct Finished {
+    status: str
+    text: str
+}
+
+priv fn finish_command(dir: str, command: str, isolated: bool, logs: str, limit_ns: u64) -> Finished needs { base.Work } fails { base.Fault } {
+    let j = start_job(0, dir, command, isolated, logs, base.Env { vars: [("PATH", "/usr/bin:/bin"), ("BASH_ENV", "/nonexistent")] }, limit_ns)?
+    while j.status.len() == 0 { j.pump(TICK) }
+    let done = Finished { status: j.status.clone(), text: j.output.text() }
+    close_job(move j)
+    done
+}
+
+test "clipped output keeps the start and late errors" {
+    let full = std.text.repeat("01234567", MAX_OUTPUT / 8)
+    let same = new_output()
+    same.add(full)
+    assert same.text() == full
+    let all = "${full}failure near the end\n"
+    for chunk in [1023u64, MAX_OUTPUT - 7, all.len()] {
+        let o = new_output()
+        let at: u64 = 0
+        while at < all.len() {
+            let end = std.num.min(at + chunk, all.len())
+            o.add(all[at..end])
+            at = end
+        }
+        let got = o.text()
+        assert got.len() <= MAX_OUTPUT && got.starts_with(all[0..OUTPUT_HEAD]) && got.ends_with(all[all.len() - OUTPUT_TAIL..])
+        assert got.contains("20501 bytes omitted")
+    }
+}
+
+test "long output is saved for this turn only when it is complete" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-output")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let raw = std.text.repeat("abc\0def\n", MAX_LOG / 8 + 1)
+        for n in [MAX_OUTPUT, MAX_OUTPUT + 1, MAX_LOG, MAX_LOG + 1] {
+            let o = new_output()
+            let at: u64 = 0
+            while at < n {
+                let end = std.num.min(at + 51300, n)
+                o.add(raw[at..end])
+                at = end
+            }
+            let logs = ""
+            let got = o.preview(mut logs, t.path())
+            if n == MAX_OUTPUT || n > MAX_LOG {
+                assert logs == "" && got == o.text() && got.ends_with(raw[n - OUTPUT_TAIL..n])
+                continue
+            }
+            let files = std.sys.Fs.list(logs)?
+            let file = std.path.join(logs, files[0].name)
+            let kept = std.sys.Fs.read_text(file)?
+            let folder_mode = std.sys.Fs.stat(logs)?.mode & 511
+            let file_mode = std.sys.Fs.stat(file)?.mode & 511
+            std.sys.Fs.remove_tree(logs)?
+            assert files.len() == 1 && kept == raw[0..n] && folder_mode == 448 && file_mode == 384
+            assert got.starts_with(raw[0..1024]) && got.ends_with(raw[n - 1024..n]) && got.len() < 2300
+        }
+    }
+}
+
+test "Bash reports exits, pipelines, limits and leftover processes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-bash")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        let piped = finish_command(dir, "(printf '%70000s' x; echo failure; exit 7) | cat", false, "", COMMAND_NS)?
+        assert piped.status == "exit status 7" && piped.text.ends_with("failure\n")
+        let quoted = finish_command(dir, "test -n \"$$BASH_VERSION\" && printf 'a b\\n' > 'two words' && grep 'a b' \"$$MOUSE_LOG_DIR/two words\"", false, dir, COMMAND_NS)?
+        assert quoted.status == "exit 0" && quoted.text == "a b\n"
+        let late = finish_command(dir, "(sleep 0.6; touch survived) & wait", false, "", 100_000_000)?
+        assert late.status.starts_with("timed out")
+        let held = finish_command(dir, "sleep 3 & echo started", false, "", COMMAND_NS)?
+        assert held.status.starts_with("exit 0 (") && held.text == "started\n"
+        assert !std.sys.Fs.exists(std.path.join(dir, "survived"))?
+    }
+    assert hidden("OpenAI_Api_Key") && hidden("mouse_LOG_DIR") && hidden("BASH_ENV") && !hidden("PATH")
+}
+
+test "the sandbox allows reads in the project and nothing else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-sandbox")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "workspace")
+        base.make_private_dir(dir)?
+        base.write_private(std.path.join(t.path(), "outside"), "test")?
+        base.write_private(std.path.join(dir, "inside"), "test")?
+        let logs = std.path.join(base.real_path(t.path())?, "logs")
+        base.make_private_dir(logs)?
+        base.write_private(std.path.join(logs, "saved"), "log")?
+        let read = if can_isolate() { finish_command(dir, "cat inside \"$$MOUSE_LOG_DIR/saved\"", true, logs, COMMAND_NS)? } else { Finished { status: "none", text: "" } }
+        // Without macOS, or inside another sandbox, there is nothing to check.
+        if read.status != "none" && !read.text.contains("sandbox_apply") {
+            assert read.status == "exit 0" && read.text == "testlog"
+            for c in ["echo write > inside", "cat ../outside", "touch new", "echo write > \"$$MOUSE_LOG_DIR/saved\"", "curl -s http://127.0.0.1:9"] {
+                let refused = finish_command(dir, c, true, logs, COMMAND_NS)?
+                assert refused.status != "exit 0"
+            }
+        }
+    }
+}
