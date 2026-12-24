@@ -1,0 +1,48 @@
+namespace agent
+
+test "history stays within its limit and resumes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-history")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let h = History.fresh(root, "here", "A")?
+        let big = std.text.repeat("a", 100000)
+        for _ in 0..4 { h.append(Turn { messages: [say("user", big), say("assistant", "ok")] })? }
+        let back = History.resume(root, "here", "A")?
+        assert back.messages().len() == 4 && h.messages().len() == 4 && back.last_reply == "ok"
+        assert (try History.resume(root, "here", "B")).is_err()
+        assert (try History.resume(root, "other", "A")).is_err()
+    }
+}
+
+test "turns keep every field on disk" {
+    let t = Turn {
+        messages: [
+            Message { role: "assistant", text: "é\n", calls: [Call { id: "a", name: "bash", args: "{}" }, Call { id: "b" }], items: ["{\"x\":[1]}", "2"], reasoning: "[{\"y\":null}]" },
+            Message { role: "tool", result_id: "a" },
+        ],
+        usage: Usage { input: 5, output: 6 }, runs: 7, context_tokens: 8, compacted: true,
+    }
+    let back = decode_turn(encode_turn(t))?
+    assert back.messages == t.messages && back.usage == t.usage && back.runs == 7 && back.context_tokens == 8 && back.compacted
+    // A file written by Mouse 0.1.
+    let old = decode_turn("{\"Messages\":[{\"Role\":\"user\",\"Text\":\"hi \\u003c\",\"ResultID\":\"\",\"Calls\":null,\"Items\":null,\"Reasoning\":null}],\"Usage\":{\"In\":1,\"Out\":2},\"Runs\":0}")?
+    assert old.messages.len() == 1 && old.messages[0] == say("user", "hi <") && old.usage.output == 2 && !old.compacted
+}
+
+test "a compacted turn keeps the transcript and resumes from the summary" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-compact")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let h = History.fresh(root, "here", "A")?
+        h.append(Turn { messages: [say("user", "original prompt"), say("assistant", "original reply")] })?
+        h.append(Turn { messages: [say("user", "task"), say("assistant", "step"), say("tool", "marker"), say("assistant", "done")], summary: "Saved progress", covered: 3 })?
+        let text = std.sys.Fs.read_text(h.path)?
+        let back = History.resume(root, "here", "A")?
+        let m = back.messages()
+        assert text.contains("original prompt") && text.contains("marker")
+        assert m.len() == 3 && m[0].text == "Saved progress" && m[1].text == "task" && m[2].text == "done"
+        assert back.last_reply == "done"
+    }
+}
