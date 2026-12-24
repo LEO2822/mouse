@@ -78,6 +78,9 @@ test "Bash reports exits, pipelines, limits and leftover processes" {
         let held = finish_command(dir, "sleep 3 & echo started", false, "", COMMAND_NS)?
         assert held.status.starts_with("exit 0 (") && held.text == "started\n"
         assert !std.sys.Fs.exists(std.path.join(dir, "survived"))?
+        let start = std.sys.Clock.now()
+        let endless = finish_command(dir, "timeout() { sleep 4; kill $$1; }; timeout $$$$ & exec yes", false, "", 200_000_000)?
+        assert endless.status.starts_with("timed out") && std.sys.Clock.now() - start < 2_000_000_000
     }
     assert hidden("OpenAI_Api_Key") && hidden("mouse_LOG_DIR") && hidden("BASH_ENV") && !hidden("PATH")
 }

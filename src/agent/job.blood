@@ -15,6 +15,7 @@ const SANDBOX: str = "/usr/bin/sandbox-exec"
 const COMMAND_NS: u64 = 120_000_000_000
 /// How long output may stay open after Bash exits.
 const LINGER_NS: u64 = 1_000_000_000
+const PUMP_BYTES: u64 = 65536
 
 const READ_ONLY: str = "(version 1)
 (deny default)
@@ -83,7 +84,9 @@ priv fn start_job(call: u64, dir: str, command: str, isolated: bool, logs: str, 
 fn Job.pump(mut j: Job, wait_ns: u64) needs { std.sys.Clock } {
     if j.status.len() > 0 { return }
     let wait = wait_ns
-    while !j.eof {
+    let taken: u64 = 0
+    // Drain what is ready, but return in time for deadlines, stops and other jobs.
+    while !j.eof && taken < PUMP_BYTES {
         let got = std.bytes.Bytes.new()
         let read = try j.child.read_stdout_within(mut got, wait)
         if read is .Err(e) {
@@ -91,9 +94,8 @@ fn Job.pump(mut j: Job, wait_ns: u64) needs { std.sys.Clock } {
             break
         }
         if got.len() == 0 { j.eof = true } else { j.output.add(got) }
-        // Drain what is ready, but let other work run between large chunks.
+        taken += got.len()
         wait = 0
-        if got.len() >= 65536 { break }
     }
     let now = std.sys.Clock.now()
     let exit = if j.eof { j.child.wait_within(wait) ?? .None } else { j.child.try_wait() ?? .None }
