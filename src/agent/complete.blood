@@ -1,0 +1,154 @@
+namespace agent
+
+const MAX_STREAM: u64 = 33554432
+const MAX_LINE: u64 = 4194304
+
+struct Reply {
+    message: Message
+    usage: Usage
+}
+
+/// Sends one model request and streams the reply. A correction ends it early with the text so far.
+fn Runner.complete(mut r: Runner, port: Port, input: Vec<Message>, compact: bool) -> Reply needs { base.Work } fails { base.Fault } {
+    let key = r.p.store.token(r.p.name, port.stop, r.id)?
+    let path = if r.p.name == auth.CHAT { "/responses" } else { "/chat/completions" }
+    let request = r.p.request(path, key, .Some(request_body(r.p, input, compact)))
+    let attempt: u64 = 0
+    loop {
+        let reader = Reader { chat: r.p.name == auth.CHAT }
+        let got = try r.attempt(port, request, path, mut reader, compact)
+        r.check(port)?
+        if got is .Err(e) {
+            // Retry only before a response stream has opened.
+            let delay = if e is .Temporary { .. } { retry_delay(e, attempt, std.sys.Clock.wall().ns) } else { 0 }
+            if delay == 0 { fail e.clone() }
+            attempt += 1
+            let until = std.sys.Clock.now() + delay
+            port.emit(.Retry { at: until, compacting: compact })
+            while std.sys.Clock.now() < until && (compact || r.next.is_none()) {
+                r.check(port)?
+                r.tick(port, TICK)
+            }
+            if compact || r.next.is_none() { continue }
+        }
+        if !compact && r.next.is_some() { return Reply { message: say("assistant", reader.text), usage: reader.usage.clone() } }
+        return Reply { message: reader.reply()?, usage: reader.usage.clone() }
+    }
+}
+
+fn Runner.attempt(mut r: Runner, port: Port, request: web.Request, path: str, mut reader: Reader, compact: bool) needs { base.Work } fails { base.Fault } {
+    let s = web.open(request)?
+    let done = try r.stream(port, mut s, path, mut reader, compact)
+    web.Stream.close(move s)
+    done?
+}
+
+fn Runner.stream(mut r: Runner, port: Port, mut s: web.Stream, path: str, mut reader: Reader, compact: bool) needs { base.Work } fails { base.Fault } {
+    let seen: u64 = 0
+    loop {
+        r.check(port)?
+        r.tick(port, 0)
+        if !compact && r.next.is_some() { return }
+        let before = s.body.len()
+        let got = s.pull(TICK)
+        if s.status > 0 && s.status != 200 { fail r.p.refusal(path, s.status, s.retry_after) }
+        seen += s.body.len() - before
+        if seen > MAX_STREAM { fail base.message("response is too large") }
+        let ended = got is .End
+        let new = ""
+        loop {
+            let end = std.bytes.find_byte(s.body, 0, s.body.len(), 10u8)
+            if end == s.body.len() && (!ended || end == 0) {
+                if end > MAX_LINE { fail base.message("response line is too long") }
+                break
+            }
+            let line = std.text.from_utf8_lossy(s.body.view_range(0, end))
+            s.body.consume(std.num.min(end + 1, s.body.len()))
+            let part = try reader.line(line)
+            match part {
+                .Ok(text) => new.push(text),
+                .Err(e) => {
+                    if new.len() > 0 && !compact { port.emit(.Delta(new)) }
+                    fail e.clone()
+                },
+            }
+        }
+        if new.len() > 0 && !compact { port.emit(.Delta(new)) }
+        if ended || reader.over { return }
+        if got is .Failed(f) {
+            // Once the reply has started, sending the request again could repeat work.
+            if s.status == 0 { fail f.clone() }
+            fail base.message(f.text())
+        }
+    }
+}
+
+priv fn near_limit(p: Provider, input: Vec<Message>, t: Turn) -> bool {
+    if !input.any(|m| m.role == "assistant") { return false }
+    let used = if t.messages.len() == 1 { p.previous_tokens } else { t.context_tokens }
+    for k in 0..input.len() {
+        let i = input.len() - 1 - k
+        if input[i].role == "assistant" { break }
+        used += (input[i].text.len() + 3) / 4
+    }
+    let size = INSTRUCTIONS.len() + message_bytes(input)
+    size >= HISTORY_BYTES * 3 / 4 || p.window > 0 && std.num.max(used, (size + 3) / 4) >= p.window * 4 / 5
+}
+
+/// Replaces what the model sees with a summary. The messages of the turn stay as they are.
+fn Runner.summarize(mut r: Runner, port: Port, input: Vec<Message>) needs { base.Work } fails { base.Fault } {
+    port.emit(.Compacting)
+    let sent = input.clone()
+    // A new prompt or correction must reach the next work request verbatim.
+    while sent.len() > 0 && sent[sent.len() - 1].role == "user" { sent.truncate(sent.len() - 1) }
+    // A parallel batch can cross the entire remaining window in one step.
+    // Shorten older results only in the copy sent for summarization.
+    if r.p.window > 0 {
+        let limit = r.p.window * 3
+        let size = message_bytes(sent)
+        for i in 0..sent.len() {
+            if size <= limit { break }
+            let text = sent[i].text.clone()
+            if sent[i].role == "tool" && text.len() > 256 {
+                let head = text[0..text.floor_char_boundary(128)].clone()
+                let tail = text[text.floor_char_boundary(text.len() - 64)..].clone()
+                sent[i].text = "$head\n[output shortened for summary]\n$tail"
+                size -= std.num.min(size, text.len() - sent[i].text.len())
+            }
+        }
+    }
+    let got = try r.summary(port, sent)
+    match got {
+        .Err(.Cancelled) => fail .Cancelled,
+        .Err(e) => fail base.message("automatic compaction: ${e.text()}"),
+        .Ok(reply) => {
+            r.turn.summary = reply.message.text.clone()
+            r.turn.covered = r.turn.messages.len()
+            r.turn.usage.input += reply.usage.input
+            r.turn.usage.output += reply.usage.output
+            r.turn.context_tokens = (INSTRUCTIONS.len() + message_bytes(turn_input(r.turn, [])) + 3) / 4
+            port.emit(.Used { usage: r.turn.usage.clone(), context: r.turn.context_tokens })
+        },
+    }
+}
+
+fn Runner.summary(mut r: Runner, port: Port, history: Vec<Message>) -> Reply needs { base.Work } fails { base.Fault } {
+    if history.len() == 0 { fail base.message("no history to compact") }
+    let input = history.clone()
+    input.push(say("user", "Summarize this session now."))
+    let got = r.complete(port, input, true)?
+    if got.message.calls.len() > 0 || got.message.text.len() > 16384 { fail base.message("invalid summary, history unchanged") }
+    Reply { message: say("assistant", "Earlier conversation summary:\n${got.message.text.trim()}"), usage: got.usage.clone() }
+}
+
+/// Summarizes the whole conversation because the user asked for it.
+pub fn compact(p: Provider, port: Port, id: u64, history: Vec<Message>) -> Outcome needs { base.Work } {
+    let r = Runner { p: p.clone(), dir: "", mode: .Restricted, id: id, history: [], jobs: Vec.new_linear<Job>(), logs: "", next: .None, asks: 0, turn: Turn {}, trims: [] }
+    let got = try r.summary(port, history)
+    let Runner { jobs, .. } = move r
+    std.Vec.drain_with(move jobs, |move j: Job| close_job(move j))
+    match got {
+        .Ok(reply) => Outcome { turn: Turn { messages: [reply.message.clone()], usage: reply.usage.clone(), compacted: true }, fault: .None },
+        .Err(e) => Outcome { turn: Turn {}, fault: .Some(e.clone()) },
+    }
+}

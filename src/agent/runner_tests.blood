@@ -1,0 +1,349 @@
+namespace agent
+
+// Runs whole turns against a loopback provider, with real Bash commands.
+
+enum React {
+    Nothing
+    Say { ok: bool }
+    Correct { text: str }
+    Quit
+}
+
+struct Played {
+    outcome: Outcome
+    /// One line for each event.
+    log: Vec<str>
+    bodies: Vec<str>
+}
+
+priv fn line_of(e: Event) -> str {
+    match e {
+        .Compacting => "compacting",
+        .Delta(text) => "delta $text",
+        .Ask { command, .. } => "ask $command",
+        .Start { command, remaining } => "start $remaining $command",
+        .Result { text, ran, background, remaining, .. } => "result $remaining $ran $background ${text.trim()}",
+        .Settled { command, text } => "settled $command ${text.trim()}",
+        .Steered(text) => "steered $text",
+        .Waiting => "waiting",
+        .Used { usage, context } => "used ${usage.input} ${usage.output} $context",
+        .Retry { .. } => "retry",
+        .Finished { .. } => "finished",
+    }
+}
+
+priv fn worker(p: Provider, port: Port, dir: str, mode: Mode, history: Vec<Message>) needs { base.Work } {
+    port.emit(.Finished(run(p, port, 1, dir, mode, "task", history)))
+}
+
+/// `react` sees every event as a line and may answer, correct or stop the turn.
+priv fn play(p: Provider, dir: str, mode: Mode, history: Vec<Message>, answer: fn(u64, web.Incoming) -> demo.Reply, react: fn(str) -> React) -> Played needs { base.Work, std.tasks.Tasks } fails { base.Fault, std.sys.IoError } {
+    let keys = std.path.join(dir, ".keys")
+    base.make_private_dir(keys)?
+    let q = p.clone()
+    q.store = auth.test_store(keys)?
+    q.store.env.vars.push(("PATH", "/usr/bin:/bin"))
+    base.write_private("${q.store.key_tool}.mouse.cli.OpenRouter", "example")?
+    let listener = web.listen()?
+    q.address = web.address(listener) ?? ""
+    let seen = std.sync.Channel.new<web.Incoming>(64)
+    let closing = base.Stop.new()
+    let port = Port.new()
+    let log: Vec<str> = []
+    let outcome = Outcome { turn: Turn {}, fault: .Some(base.message("no answer from the worker")) }
+    scope {
+        let server = fork { demo.serve(listener, seen, closing, answer) }
+        let turn = fork { worker(q, port, dir, mode, history) }
+        loop {
+            let got = port.events.recv_timeout(15_000_000_000)
+            if got is .Ok(e) {
+                let line = line_of(e)
+                log.push(line.clone())
+                if e is .Finished(o) {
+                    outcome = o.clone()
+                    break
+                }
+                match react(line) {
+                    .Nothing => {},
+                    .Say(ok) => if e is .Ask { ask, .. } { let _ = port.answers.send(Answer { ask: ask, ok: ok }) },
+                    .Correct(text) => { let _ = port.inbox.send(FollowUp { turn: 1, text: text.clone(), files: " file contents" }) },
+                    .Quit => port.stop.cancel(1),
+                }
+            } else {
+                port.stop.cancel(1)
+                break
+            }
+        }
+        std.tasks.Task.join_ok(move turn)
+        closing.cancel(1)
+        std.tasks.Task.join_ok(move server)
+    }
+    let requests: Vec<web.Incoming> = []
+    let _ = seen.drain(mut requests)
+    let bodies: Vec<str> = []
+    for r in requests { bodies.push(r.body.clone()) }
+    std.sync.Channel.release(move seen)
+    base.Stop.release(move closing)
+    Port.release(move port)
+    std.sys.Net.close_quiet(move listener)
+    Played { outcome: outcome, log: log, bodies: bodies }
+}
+
+priv fn event(json: str) -> str { "data: $json\n\n" }
+
+priv fn done_with(text: str) -> demo.Reply { demo.Reply.text(event("{\"choices\":[{\"delta\":{\"content\":\"$text\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":610,\"completion_tokens\":10}}")) }
+
+/// A reply that asks for commands. A leading "&" marks an independent read.
+priv fn calls_for(commands: Vec<str>) -> demo.Reply {
+    let list = ""
+    for i in 0..commands.len() {
+        let read = commands[i].starts_with("&")
+        let args = std.bytes.Bytes.new()
+        args.push_str("{\"command\":")
+        base.quote(mut args, if read { commands[i][1..] } else { commands[i] })
+        args.push_str(",\"independent_read\":$read}")
+        let quoted = std.bytes.Bytes.new()
+        base.quote(mut quoted, std.bytes.Bytes.into_str_lossy(move args))
+        if i > 0 { list.push(",") }
+        list.push("{\"index\":$i,\"id\":\"id$i\",\"function\":{\"name\":\"bash\",\"arguments\":${std.bytes.Bytes.into_str_lossy(move quoted)}}}")
+    }
+    demo.Reply.text(event("{\"choices\":[{\"delta\":{\"tool_calls\":[$list]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":50}}"))
+}
+
+priv fn router() -> Provider { provider(auth.ROUTER) }
+priv fn quiet(line: str) -> React { if line == "" { .Quit } else { .Nothing } }
+priv fn allow(line: str) -> React { if line.starts_with("ask") { .Say(true) } else { .Nothing } }
+priv fn deny(line: str) -> React { if line.starts_with("ask") { .Say(false) } else { .Nothing } }
+
+priv fn hello(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = r.method.len()
+    if n == 0 { calls_for(["echo hello"]) } else { done_with("done") }
+}
+
+test "a turn asks, runs a command and finishes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-turn")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let yes = play(router(), t.path(), .Restricted, [], hello, allow)?
+        let turn = yes.outcome.turn.clone()
+        assert std.text.join(yes.log, "|") == "used 500 50 550|ask echo hello|start 1 echo hello|result 0 true false exit 0\nhello|delta done|used 1110 60 620|finished"
+        assert yes.outcome.fault.is_none() && turn.runs == 1 && turn.messages.len() == 4 && turn.context_tokens == 620
+        assert yes.bodies.len() == 2 && yes.bodies[1].contains("exit 0\\nhello")
+        let no = play(router(), t.path(), .Restricted, [], hello, deny)?
+        assert no.log[2] == "result 0 false false Denied by user. Do not retry." && no.outcome.turn.runs == 0
+        assert no.bodies[1].contains("Denied by user")
+    }
+}
+
+priv fn seven(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = r.method.len()
+    if n > 0 { return done_with("done") }
+    calls_for(["&for i in 1 2 3 4 5 6 7 8 9; do sleep 0.05; done; echo first", "&echo second; exit 9", "&echo third", "&echo fourth", "&echo fifth", "echo sixth > marker", "&cat marker"])
+}
+
+test "reads overlap up to four and everything else waits" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-batch")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], seven, quiet)?
+        let starts = ""
+        for l in got.log {
+            if l.starts_with("start ") { starts.push(l[6..7]) }
+            if l.starts_with("result ") { starts.push("r") }
+        }
+        assert starts == "1234rrrr1r1r1r"
+        let m = got.outcome.turn.messages.clone()
+        let want = ["exit 0\nfirst\n", "exit status 9\nsecond\n", "exit 0\nthird\n", "exit 0\nfourth\n", "exit 0\nfifth\n", "exit 0\n", "exit 0\nsixth\n"]
+        for i in 0..7 { assert m[i + 2].text == want[i] && m[i + 2].result_id == "id$i" }
+        assert got.outcome.turn.runs == 7
+    }
+}
+
+priv fn redirected(n: u64, r: web.Incoming) -> demo.Reply {
+    if n == 0 { return calls_for(["while [ ! -f release ]; do sleep 0.02; done; echo finished", "touch wrong"]) }
+    if n == 1 { return calls_for(["touch release"]) }
+    if r.body.contains("new task") { done_with("done") } else { demo.Reply { status: 400 } }
+}
+
+priv fn correct_once(line: str) -> React { if line.starts_with("start 1 while") { .Correct("new task") } else { .Nothing } }
+
+test "a correction moves the running command to the background" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-steer")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], redirected, correct_once)?
+        let m = got.outcome.turn.messages.clone()
+        assert got.outcome.fault.is_none() && got.outcome.turn.runs == 2
+        assert got.bodies[1].contains("Running in the background") && got.bodies[1].contains("Skipped after user correction") && got.bodies[1].contains("new task file contents")
+        // The final transcript has the real result, and the file contents are gone.
+        assert m[2].text == "exit 0\nfinished\n" && m[3].text == SKIPPED && m[4].text == "new task"
+        assert got.log.any(|l| l.starts_with("settled while")) && got.log.contains("steered new task")
+        assert !std.sys.Fs.exists(std.path.join(t.path(), "wrong"))?
+    }
+}
+
+priv fn interrupted(n: u64, r: web.Incoming) -> demo.Reply {
+    if n == 0 { return demo.Reply { chunks: [demo.Chunk { text: event("{\"choices\":[{\"delta\":{\"content\":\"first part\"}}]}") }], hang: true } }
+    for part in ["task", "first part", "correction", "file contents"] {
+        if !r.body.contains(part) { return demo.Reply { status: 400 } }
+    }
+    done_with("changed")
+}
+
+priv fn correct_stream(line: str) -> React { if line == "delta first part" { .Correct("correction") } else { .Nothing } }
+priv fn stop_stream(line: str) -> React { if line == "delta first part" { .Quit } else { .Nothing } }
+
+test "a correction or a stop interrupts the stream" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-stream")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], interrupted, correct_stream)?
+        assert got.outcome.fault.is_none() && got.outcome.turn.messages.len() == 4
+        assert got.outcome.turn.messages[2].text == "correction" && got.log.contains("steered correction")
+        let stopped = play(router(), t.path(), .Full, [], interrupted, stop_stream)?
+        assert stopped.outcome.fault is .Some(.Cancelled)
+    }
+}
+
+priv fn endless(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n + r.method.len()
+    calls_for(["&true", "&true"])
+}
+
+test "steps and commands have limits" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-limits")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let cases: Vec<(u64, u64, u64, u64, str)> = [(16, 32, 16, 32, "model request limit"), (1, 32, 1, 2, "model request limit"), (16, 1, 1, 1, "command limit"), (20, 35, 18, 35, "command limit")]
+        for (steps, commands, requests, runs, want) in cases {
+            let p = router()
+            p.steps = steps
+            p.commands = commands
+            let got = play(p, t.path(), .Full, [], endless, quiet)?
+            let why = if got.outcome.fault is .Some(f) { f.text() } else { "" }
+            assert why.contains(want) && got.bodies.len() == requests && got.outcome.turn.runs == runs
+        }
+    }
+}
+
+priv fn sleepers(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n + r.method.len()
+    calls_for(["&sleep 20", "&sleep 21", "&sleep 22", "&printf '%40000s' x", "&echo extra"])
+}
+
+priv fn stop_last(line: str) -> React { if line.starts_with("start 4") { .Quit } else { .Nothing } }
+
+test "a stop ends every command and removes the logs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-stop")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], sleepers, stop_last)?
+        assert got.outcome.fault is .Some(.Cancelled) && got.outcome.turn.runs == 4
+    }
+}
+
+priv fn long_output(n: u64, r: web.Incoming) -> demo.Reply {
+    if n == 0 { return calls_for(["printf '%18000s\\n' start; echo detail >&2; printf '%18000s\\n' end; exit 7"]) }
+    if n == 1 {
+        let at = r.body.find("output-") ?? 0
+        return calls_for(["grep '^detail$$' \"$$MOUSE_LOG_DIR/${r.body[at..at + 37]}\"; echo \"$$MOUSE_LOG_DIR\""])
+    }
+    done_with("done")
+}
+
+test "the model can search a saved log until the turn ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-log")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], long_output, quiet)?
+        let m = got.outcome.turn.messages.clone()
+        assert m[2].text.starts_with("exit status 7\n") && !m[2].text.contains("detail\n")
+        assert m[4].text.starts_with("exit 0\ndetail\n/") && m[4].text.contains("mouse-logs-")
+        assert !std.sys.Fs.exists(m[4].text["exit 0\ndetail\n".len()..].trim())?
+    }
+}
+
+priv fn flaky(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = r.method.len()
+    if n == 0 { demo.Reply { status: 503 } } else { done_with("ok") }
+}
+
+priv fn stop_retry(line: str) -> React { if line == "retry" { .Quit } else { .Nothing } }
+
+test "a busy provider is tried again, but not after a stop" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-retry")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let got = play(router(), t.path(), .Full, [], flaky, quiet)?
+        assert std.text.join(got.log, "|") == "retry|delta ok|used 610 10 620|finished" && got.bodies.len() == 2
+        let stopped = play(router(), t.path(), .Full, [], flaky, stop_retry)?
+        assert stopped.outcome.fault is .Some(.Cancelled) && stopped.bodies.len() == 1
+    }
+}
+
+priv fn growing(n: u64, r: web.Incoming) -> demo.Reply {
+    let refused = demo.Reply { status: 400 }
+    match n {
+        0 => demo.Reply.text(event("{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"echo marker\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":7900,\"completion_tokens\":100}}")),
+        1 => {
+            if r.body.contains("\"tools\"") || !r.body.contains("exit 0\\nmarker") { return refused }
+            demo.Reply.text(event("{\"choices\":[{\"delta\":{\"content\":\"progress\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":8000,\"completion_tokens\":5}}"))
+        },
+        _ => {
+            if !r.body.contains("progress") || r.body.contains("marker") || !r.body.contains("\"tools\"") { return refused }
+            demo.Reply.text(event("{\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}"))
+        },
+    }
+}
+
+priv fn silent(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n + r.method.len()
+    demo.Reply.text(event("{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"))
+}
+
+test "a full context is summarized between steps" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-full")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let p = router()
+        p.window = 10000
+        p.steps = 3
+        let got = play(p, t.path(), .Full, [], growing, quiet)?
+        let turn = got.outcome.turn.clone()
+        assert got.outcome.fault.is_none() && got.bodies.len() == 3 && turn.runs == 1
+        assert turn.usage.input == 16900 && turn.usage.output == 106 && got.log.contains("compacting") && !got.log.contains("delta progress")
+        let h = History.fresh(t.path(), "x", "y")?
+        h.append(turn)?
+        let saved = History.resume(t.path(), "x", "y")?
+        assert saved.last_reply == "done" && saved.messages().len() == 3 && saved.messages()[1].text == "task"
+        p.previous_tokens = 9000
+        let failed = play(p, t.path(), .Full, [say("assistant", "old")], silent, quiet)?
+        let why = if failed.outcome.fault is .Some(f) { f.text() } else { "" }
+        assert why.contains("automatic compaction") && failed.outcome.turn.messages[0].text == "task"
+    }
+}
+
+priv fn two_writes(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = r.method.len()
+    if n == 0 { calls_for(["&touch denied", "&touch allowed"]) } else { done_with("done") }
+}
+
+priv fn allow_one(line: str) -> React {
+    if line == "ask touch allowed" { return .Say(true) }
+    if line.starts_with("ask") { .Say(false) } else { .Nothing }
+}
+
+test "a write needs permission, also after the sandbox refused it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for mode in [Mode.Restricted, Mode.Auto] {
+            let t = std.r#test.TempDir.with_prefix("mouse-review")?
+            defer std.r#test.TempDir.close_quiet(move t)
+            let got = play(router(), t.path(), mode, [], two_writes, allow_one)?
+            let asked = got.log.clone()
+            asked.retain(|l| l.starts_with("ask"))
+            // Without a sandbox, Auto asks first, exactly like Restricted.
+            assert std.text.join(asked, ",") == "ask touch denied,ask touch allowed" && got.outcome.turn.runs == 1
+            assert !std.sys.Fs.exists(std.path.join(t.path(), "denied"))? && std.sys.Fs.exists(std.path.join(t.path(), "allowed"))?
+        }
+    }
+}

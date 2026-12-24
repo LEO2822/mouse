@@ -1,0 +1,359 @@
+namespace agent
+
+/// A correction that the user sent while a turn runs. `turn` keeps a late one out of the next turn.
+pub struct FollowUp {
+    pub turn: u64
+    pub text: str
+    pub files: str = ""
+}
+
+pub struct Answer {
+    pub ask: u64
+    pub ok: bool
+}
+
+pub struct Outcome {
+    pub turn: Turn
+    pub fault: Option<base.Fault>
+}
+
+pub enum Event {
+    Compacting
+    Delta { text: str }
+    /// Waits for an `Answer` with the same number.
+    Ask { ask: u64, command: str }
+    Start { command: str, remaining: u64 }
+    Result { command: str, text: str, ran: bool, background: bool, remaining: u64 }
+    Settled { command: str, text: str }
+    Steered { text: str }
+    Waiting
+    Used { usage: Usage, context: u64 }
+    /// The next attempt starts at this reading of `std.sys.Clock.now`.
+    Retry { at: u64, compacting: bool }
+    Finished { outcome: Outcome }
+}
+
+/// Connects the screen and one worker.
+pub struct Port {
+    pub events: std.sync.Channel<Event>
+    pub inbox: std.sync.Channel<FollowUp>
+    pub answers: std.sync.Channel<Answer>
+    pub stop: base.Stop
+}
+
+pub fn Port.new() -> Port {
+    Port { events: std.sync.Channel.unbounded<Event>(), inbox: std.sync.Channel.unbounded<FollowUp>(), answers: std.sync.Channel.unbounded<Answer>(), stop: base.Stop.new() }
+}
+
+pub fn Port.release(move p: Port) {
+    let Port { events, inbox, answers, stop } = move p
+    std.sync.Channel.release(move events)
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move answers)
+    base.Stop.release(move stop)
+}
+
+fn Port.emit(p: Port, move e: Event) { let _ = p.events.send(move e) }
+
+const MAX_PARALLEL: u64 = 4
+const SKIPPED: str = "Skipped after user correction."
+const TICK: u64 = 10_000_000
+
+/// One turn while it runs. Everything happens on the caller's thread: it streams the reply,
+/// collects command output and watches for corrections in small slices.
+linear struct Runner {
+    p: Provider
+    dir: str
+    mode: Mode
+    id: u64
+    history: Vec<Message>
+    jobs: Vec<Job>
+    logs: str
+    next: Option<FollowUp>
+    asks: u64
+    turn: Turn
+    /// File contents sent with a correction. They leave the history when the turn ends.
+    trims: Vec<Trim>
+}
+
+struct Trim {
+    index: u64
+    text: str
+}
+
+priv struct Command {
+    text: str
+    read: bool
+}
+
+pub fn run(p: Provider, port: Port, id: u64, dir: str, mode: Mode, prompt: str, history: Vec<Message>) -> Outcome needs { base.Work } {
+    let r = Runner {
+        p: p.clone(), dir: dir.clone(), mode: mode.clone(), id: id, history: history.clone(), jobs: Vec.new_linear<Job>(), logs: "", next: .None,
+        // Numbers from an older turn never match.
+        asks: id * 1_000_000,
+        turn: Turn { messages: [say("user", prompt)] }, trims: [],
+    }
+    let done = try r.steps(port)
+    let Runner { jobs, logs, turn, trims, .. } = move r
+    std.Vec.drain_with(move jobs, |move j: Job| close_job(move j))
+    for t in trims {
+        turn.messages[t.index].text = t.text.clone()
+        turn.context_tokens = 0
+    }
+    let fault: Option<base.Fault> = match done {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e.clone()),
+    }
+    if logs.len() > 0 {
+        let gone = try std.sys.Fs.remove_tree(logs)
+        if gone is .Err(e) {
+            let text = "clean up command logs: ${base.io_fault(e).text()}"
+            fault = .Some(base.message(if fault is .Some(f) { "${f.text()}\n$text" } else { text }))
+        }
+    }
+    Outcome { turn: turn, fault: fault }
+}
+
+/// Moves every running command forward and takes a correction from the inbox.
+fn Runner.tick(mut r: Runner, port: Port, wait_ns: u64) needs { base.Work } {
+    let running: u64 = 0
+    for i in 0..r.jobs.len_linear() {
+        if r.jobs[i].status.len() == 0 { running += 1 }
+    }
+    for i in 0..r.jobs.len_linear() { r.jobs[i].pump(if running > 0 { wait_ns / running } else { 0 }) }
+    if running == 0 && wait_ns > 0 { std.sys.Clock.sleep(std.time.nanos(wait_ns)) }
+    while r.next.is_none() {
+        let got = port.inbox.try_recv()
+        match got {
+            .Ok(f) => if f.turn == r.id { r.next = .Some(f.clone()) },
+            .Err(_) => break,
+        }
+    }
+}
+
+fn Runner.pending(mut r: Runner, port: Port) -> bool needs { base.Work } {
+    r.tick(port, 0)
+    r.next.is_some()
+}
+
+fn Runner.check(r: Runner, port: Port) fails { base.Fault } {
+    if port.stop.hit(r.id) { fail .Cancelled }
+}
+
+fn Runner.steps(mut r: Runner, port: Port) needs { base.Work } fails { base.Fault } {
+    let step: u64 = 0
+    while step < r.p.steps {
+        r.check(port)?
+        r.collect(port, false)
+        if r.pending(port) { r.apply(port) }
+        let input = turn_input(r.turn, r.history)
+        if r.jobs.is_empty_linear() && step + 1 < r.p.steps && near_limit(r.p, input, r.turn) {
+            r.summarize(port, input)?
+            step += 1
+            input = turn_input(r.turn, r.history)
+        }
+        step += 1
+        let got = r.complete(port, input, false)?
+        r.turn.usage.input += got.usage.input
+        r.turn.usage.output += got.usage.output
+        r.turn.context_tokens = got.usage.input + got.usage.output
+        port.emit(.Used { usage: r.turn.usage.clone(), context: r.turn.context_tokens })
+        if r.next.is_some() {
+            // An interrupted stream may contain incomplete tool arguments, so keep only its text.
+            if got.message.text.len() > 0 { r.turn.messages.push(say("assistant", got.message.text)) }
+            continue
+        }
+        r.turn.messages.push(got.message.clone())
+        if got.message.calls.len() == 0 {
+            r.collect(port, true)
+            if r.next.is_some() { continue }
+            r.check(port)?
+            return
+        }
+        r.commands(port, got.message.calls)?
+    }
+    fail base.message("model request limit reached (${r.p.steps})")
+}
+
+/// Turns the waiting correction into a message.
+fn Runner.apply(mut r: Runner, port: Port) {
+    if r.next is .Some(n) {
+        if n.files.len() > 0 { r.trims.push(Trim { index: r.turn.messages.len(), text: n.text.clone() }) }
+        r.turn.messages.push(say("user", "${n.text}${n.files}"))
+        port.emit(.Steered(n.text.clone()))
+    }
+    r.next = .None
+}
+
+/// Puts the results of finished background commands into the conversation.
+/// With `wait`, stays until all of them end, a correction arrives or the turn stops.
+fn Runner.collect(mut r: Runner, port: Port, wait: bool) needs { base.Work } {
+    let told = false
+    while !r.jobs.is_empty_linear() {
+        r.tick(port, if wait && told { TICK } else { 0 })
+        let found: Option<u64> = .None
+        for i in 0..r.jobs.len_linear() {
+            if found.is_none() && r.jobs[i].status.len() > 0 { found = .Some(i) }
+        }
+        if found is .Some(i) {
+            let text = r.jobs[i].report(mut r.logs, r.p.store.env.temp_dir())
+            let command = r.jobs[i].command.clone()
+            r.turn.messages[r.jobs[i].index].text = text.clone()
+            r.turn.context_tokens = 0
+            r.drop_job(i)
+            port.emit(.Settled { command: command, text: text })
+            continue
+        }
+        if !wait || r.next.is_some() || port.stop.hit(r.id) { return }
+        if !told {
+            port.emit(.Waiting)
+            told = true
+        }
+    }
+}
+
+fn Runner.drop_job(mut r: Runner, i: u64) needs { std.sys.Process } {
+    let got = try r.jobs.remove(i)
+    match move got {
+        .Ok(j) => close_job(move j),
+        .Err(_) => {},
+    }
+}
+
+/// True when the user allows `command`. A correction or a stop counts as no.
+fn Runner.ask(mut r: Runner, port: Port, command: str) -> bool needs { base.Work } {
+    r.asks += 1
+    port.emit(.Ask { ask: r.asks, command: command.clone() })
+    loop {
+        if port.stop.hit(r.id) { return false }
+        let got = port.answers.try_recv()
+        if got is .Ok(a) {
+            if a.ask == r.asks { return a.ok }
+            continue
+        }
+        r.tick(port, TICK)
+        if r.next.is_some() { return false }
+    }
+}
+
+priv fn parse_commands(calls: Vec<Call>) -> Vec<Command> fails { base.Fault } {
+    let out: Vec<Command> = []
+    for c in calls {
+        let doc = std.json.Doc.parse(c.args) catch { std.json.Bad { .. } => fail base.message("invalid Bash command") }
+        let root = doc.root()
+        let text = str_at(root, "command")
+        if text.trim().len() == 0 || text.len() > 32768 || text.contains("\0") { fail base.message("invalid Bash command") }
+        let read = if root.get("independent_read") is .Some(b) { b.as_bool() ?? false } else { false }
+        out.push(Command { text: text, read: read })
+    }
+    out
+}
+
+fn Runner.answer(mut r: Runner, call: Call, text: str) {
+    r.turn.messages.push(Message { role: "tool", result_id: call.id.clone(), text: text.clone() })
+}
+
+fn Runner.start(mut r: Runner, call: u64, command: str, isolated: bool) needs { base.Work } fails { base.Fault } {
+    let j = start_job(call, r.dir, command, isolated, r.logs, r.p.store.env, COMMAND_NS)?
+    r.jobs.push_linear(move j)
+}
+
+/// Runs the commands of one reply. Reads can overlap, everything else runs alone and in order.
+fn Runner.commands(mut r: Runner, port: Port, calls: Vec<Call>) needs { base.Work } fails { base.Fault } {
+    let inputs = parse_commands(calls)?
+    let isolated = r.mode == .Auto && can_isolate()
+    let review = !isolated && r.mode != .Full
+    let i: u64 = 0
+    while i < calls.len() {
+        r.check(port)?
+        if !r.pending(port) {
+            r.collect(port, false)
+            if r.jobs.len_linear() == MAX_PARALLEL { r.collect(port, true) }
+        }
+        if r.pending(port) {
+            while i < calls.len() {
+                r.answer(calls[i], SKIPPED)
+                i += 1
+            }
+            return
+        }
+        r.check(port)?
+        if r.turn.runs >= r.p.commands { fail base.message("command limit reached") }
+        let command = inputs[i].text.clone()
+        if review && !r.ask(port, command) {
+            let text = if r.next.is_some() { SKIPPED } else { "Denied by user. Do not retry." }
+            port.emit(.Result { command: command, text: text.clone(), ran: false, background: false, remaining: 0 })
+            r.answer(calls[i], text)
+            i += 1
+            continue
+        }
+        // A read hint affects scheduling only. Each process keeps its own
+        // permissions, output, deadline and result.
+        let limit = std.num.min(std.num.min(MAX_PARALLEL - r.jobs.len_linear(), r.p.commands - r.turn.runs), calls.len() - i)
+        let started: u64 = 0
+        while started < limit {
+            let next = inputs[i + started].clone()
+            if started > 0 && (!next.read || r.pending(port) || port.stop.hit(r.id)) { break }
+            port.emit(.Start { command: next.text.clone(), remaining: started + 1 })
+            r.start(i + started, next.text, isolated)?
+            started += 1
+            if review || !next.read { break }
+        }
+        for k in 0..started {
+            r.finish(port, calls[i], i, started - k - 1)?
+            i += 1
+        }
+    }
+    r.check(port)?
+}
+
+fn Runner.job_of(r: Runner, call: u64) -> u64 {
+    for i in 0..r.jobs.len_linear() {
+        if !r.jobs[i].background && r.jobs[i].call == call { return i }
+    }
+    0
+}
+
+/// Waits for one command and records its result. A correction moves it to the background instead.
+fn Runner.finish(mut r: Runner, port: Port, call: Call, number: u64, remaining: u64) needs { base.Work } fails { base.Fault } {
+    let at = r.job_of(number)
+    let command = r.jobs[at].command.clone()
+    let text = "Running in the background. Do not repeat the command."
+    let ran = true
+    let background = false
+    loop {
+        if r.next.is_some() {
+            r.jobs[at].background = true
+            r.jobs[at].index = r.turn.messages.len()
+            background = true
+            break
+        }
+        if port.stop.hit(r.id) {
+            text = "context canceled\n"
+            r.drop_job(at)
+            break
+        }
+        if r.jobs[at].status.len() == 0 {
+            r.tick(port, TICK)
+            continue
+        }
+        if !(r.jobs[at].isolated && r.jobs[at].status != "exit 0" && r.jobs[at].output.denied()) {
+            text = r.jobs[at].report(mut r.logs, r.p.store.env.temp_dir())
+            r.drop_job(at)
+            break
+        }
+        // The sandbox refused it. Only the user can allow a run outside of it.
+        r.drop_job(at)
+        if !r.ask(port, command) {
+            ran = false
+            text = if r.next.is_some() { SKIPPED } else { "Denied outside the read-only sandbox. Do not retry." }
+            break
+        }
+        port.emit(.Start { command: command.clone(), remaining: remaining + 1 })
+        r.start(number, command, false)?
+        at = r.jobs.len_linear() - 1
+    }
+    if ran { r.turn.runs += 1 }
+    port.emit(.Result { command: command, text: text.clone(), ran: ran, background: background, remaining: remaining })
+    r.answer(call, text)
+}
