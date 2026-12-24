@@ -89,14 +89,14 @@ struct Reader {
     over: bool = false
 }
 
-priv fn str_at(n: std.json.DocNode, key: str) -> str {
+pub fn str_at(n: std.json.DocNode, key: str) -> str {
     match n.get(key) {
         .Some(v) => v.as_str() ?? "",
         .None => "",
     }
 }
 
-priv fn num_at(n: std.json.DocNode, key: str) -> u64 {
+pub fn num_at(n: std.json.DocNode, key: str) -> u64 {
     match n.get(key) {
         .Some(v) => v.as_u64() ?? 0,
         .None => 0,
