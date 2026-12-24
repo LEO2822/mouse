@@ -9,15 +9,17 @@ pub struct Store {
     /// Programs that reach the system key store and the browser.
     pub key_tool: str
     pub browser: str
+    pub env: base.Env
 }
 
-pub fn Store.system(dir: str) -> Store {
+pub fn Store.system(dir: str, env: base.Env) -> Store {
     let mac = std.os.macos()
     Store {
         dir: dir.clone(),
         issuer: "https://auth.openai.com",
         key_tool: if mac { "/usr/bin/security" } else { "secret-tool" },
         browser: if mac { "/usr/bin/open" } else { "xdg-open" },
+        env: env.clone(),
     }
 }
 
@@ -29,8 +31,8 @@ priv struct Session {
     expires: std.time.Timestamp = std.time.Timestamp { ns: 0 }
 }
 
-pub fn Store.router_key(s: Store) -> str needs { std.sys.Env, std.sys.Process } fails { base.Fault } {
-    let v = (std.sys.Env.var("OPENROUTER_API_KEY") ?? "").trim()
+pub fn Store.router_key(s: Store) -> str needs { std.sys.Process } fails { base.Fault } {
+    let v = s.env.get("OPENROUTER_API_KEY").trim()
     if v.len() > 0 { return v }
     read_key(s.key_tool, ROUTER)?
 }

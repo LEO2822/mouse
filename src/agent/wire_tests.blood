@@ -1,6 +1,6 @@
 namespace agent
 
-priv fn provider(name: str) -> Provider { Provider { name: name.clone(), model: "test", store: auth.Store.system("/nonexistent") } }
+priv fn provider(name: str) -> Provider { Provider { name: name.clone(), model: "test", store: auth.Store.system("/nonexistent", base.Env { vars: [] }) } }
 
 priv fn read_all(chat: bool, data: str) -> Reader fails { base.Fault } {
     let r = Reader { chat: chat }
@@ -85,7 +85,7 @@ priv fn catalog(n: u64, r: web.Incoming) -> demo.Reply {
     demo.Reply.text("{\"data\":[{\"id\":\"text-only\"},{\"id\":\"auto\",\"context_length\":5,\"supported_parameters\":[\"tools\"]},{\"id\":\"restricted\",\"supported_parameters\":[\"tools\"],\"reasoning\":{\"supported_efforts\":[\"high\",\"none\",\"ultra\",\"medium\"],\"mandatory\":true}},{\"id\":\"all\",\"supported_parameters\":[\"tools\"],\"reasoning\":{\"supported_efforts\":null}},{\"id\":\"budget\",\"supported_parameters\":[\"tools\",\"reasoning\"],\"reasoning\":{\"supports_max_tokens\":true}}]}")
 }
 
-priv fn list_models(url: str, stop: base.Stop) -> str needs { std.sys.Host } fails { base.Fault } {
+priv fn list_models(url: str, stop: base.Stop) -> str needs { base.Work } fails { base.Fault } {
     let out = ""
     for name in [auth.CHAT, auth.ROUTER] {
         let p = provider(name)

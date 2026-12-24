@@ -63,10 +63,6 @@ pub fn read_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { 
     }
 }
 
-pub fn temp_dir() -> str needs { std.sys.Env } {
-    std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
-}
-
 /// Appends `s` to `out` as a quoted JSON string.
 pub fn quote(mut out: std.bytes.Bytes, s: str) {
     std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
@@ -105,4 +101,17 @@ priv fn tail(fd: std.os.Fd, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { 
     let end = std.bytes.find_byte(data, 0, data.len(), 10u8)
     data.consume(std.num.min(end + 1, data.len()))
     data
+}
+
+/// `path` without symbolic links.
+pub fn real_path(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    try {
+        let w = std.path.resolve_start("/", path)
+        while std.path.resolve_next(mut w) is .Some(at) {
+            if std.sys.Fs.lstat(at)?.kind is .Symlink { std.path.resolve_link(mut w, std.sys.Fs.read_link(at)?, path)? }
+        }
+        std.path.resolve_finish(w)
+    } catch {
+        std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)),
+    }
 }

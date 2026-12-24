@@ -6,7 +6,7 @@ const SCOPES: str = "openid profile email offline_access resource.invoke chatgpt
 const LIMIT: u64 = 1048576
 
 /// A key for the next model request. Renews a ChatGPT token that is about to expire.
-pub fn Store.token(s: Store, provider: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+pub fn Store.token(s: Store, provider: str, stop: base.Stop, id: u64) -> str needs { base.Work } fails { base.Fault } {
     if provider == ROUTER { return s.router_key()? }
     if provider != CHAT { fail .Login }
     let held = s.lock()?
@@ -15,7 +15,7 @@ pub fn Store.token(s: Store, provider: str, stop: base.Stop, id: u64) -> str nee
     key?
 }
 
-priv fn Store.fresh(s: Store, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+priv fn Store.fresh(s: Store, stop: base.Stop, id: u64) -> str needs { base.Work } fails { base.Fault } {
     let t = s.load()?
     if t.refresh.len() == 0 { fail .Login }
     if t.expires.ns - std.sys.Clock.wall().ns < 120_000_000_000 {
@@ -31,13 +31,13 @@ priv fn form(x: str) -> str {
 }
 
 /// Trades a grant for tokens and saves them. A `nonce` means a new sign-in, so the identity is checked too.
-priv fn Store.exchange(s: Store, before: Session, grant: str, nonce: str, stop: base.Stop, id: u64) -> Session needs { std.sys.Host } fails { base.Fault } {
+priv fn Store.exchange(s: Store, before: Session, grant: str, nonce: str, stop: base.Stop, id: u64) -> Session needs { base.Work } fails { base.Fault } {
     let r = web.fetch(web.Request {
         method: "POST",
         url: "${s.issuer}/api/accounts/oauth/token",
         headers: ["Content-Type: application/x-www-form-urlencoded"],
         body: .Some("$grant&resource=${form(RESOURCE)}&client_id=${form(before.client)}"),
-        seconds: 25,
+        seconds: 25, temp: s.env.temp_dir(),
     }, LIMIT, stop, id)?
     if r.status != 200 { fail base.message("sign-in failed (${r.status}). Reconnect with /provider") }
     let doc = std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => fail base.message("invalid sign-in response") }
@@ -70,7 +70,7 @@ priv fn Store.exchange(s: Store, before: Session, grant: str, nonce: str, stop: 
 }
 
 /// The account in a signed identity token. Every claim must match this sign-in.
-priv fn Store.verify(s: Store, token: str, audience: str, nonce: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+priv fn Store.verify(s: Store, token: str, audience: str, nonce: str, stop: base.Stop, id: u64) -> str needs { base.Work } fails { base.Fault } {
     let bad = base.message("could not verify ChatGPT identity")
     let parts = token.split(".")
     if parts.len() != 3 { fail bad.clone() }
@@ -80,7 +80,7 @@ priv fn Store.verify(s: Store, token: str, audience: str, nonce: str, stop: base
     let head = std.json.Doc.parse_bytes(head_bytes) catch { std.json.Bad { .. } => fail bad.clone() }
     if text_of(head.root(), "alg") != "RS256" { fail bad.clone() }
     let kid = text_of(head.root(), "kid")
-    let r = web.fetch(web.Request { method: "GET", url: "${s.issuer}/.well-known/jwks.json", headers: [], body: .None, seconds: 25 }, LIMIT, stop, id)?
+    let r = web.fetch(web.Request { method: "GET", url: "${s.issuer}/.well-known/jwks.json", headers: [], body: .None, seconds: 25, temp: s.env.temp_dir() }, LIMIT, stop, id)?
     if r.status != 200 { fail bad.clone() }
     let keys = std.json.Doc.parse_bytes(r.body) catch { std.json.Bad { .. } => fail bad.clone() }
     let signed = "${parts[0]}.${parts[1]}"
@@ -153,14 +153,14 @@ priv fn Store.host(s: Store) -> str needs { std.sys.Fs, std.sys.Random } fails {
 }
 
 /// Signs in through the browser. Runs until it succeeds, fails, or `stop` reaches `id`.
-pub fn Store.login(s: Store, stop: base.Stop, id: u64) needs { std.sys.Host } fails { base.Fault } {
+pub fn Store.login(s: Store, stop: base.Stop, id: u64) needs { base.Work } fails { base.Fault } {
     let held = s.lock()?
     let done = try s.sign_in(stop, id)
     std.sys.Fs.close_quiet(move held)
     done?
 }
 
-priv fn Store.sign_in(s: Store, stop: base.Stop, id: u64) needs { std.sys.Host } fails { base.Fault } {
+priv fn Store.sign_in(s: Store, stop: base.Stop, id: u64) needs { base.Work } fails { base.Fault } {
     let loaded = try s.load()
     let t = match loaded {
         .Ok(v) => v.clone(),
@@ -191,7 +191,7 @@ priv struct Answer {
 }
 
 /// Opens the browser and waits for it to come back to the loopback address.
-priv fn Store.authorize(s: Store, listener: std.os.Fd, client: str, host: str, state: str, nonce: str, challenge: str, stop: base.Stop, id: u64) -> Answer needs { std.sys.Host } fails { base.Fault } {
+priv fn Store.authorize(s: Store, listener: std.os.Fd, client: str, host: str, state: str, nonce: str, challenge: str, stop: base.Stop, id: u64) -> Answer needs { base.Work } fails { base.Fault } {
     let at = web.address(listener) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
     let redirect = "$at/auth/callback"
     let url = "${s.issuer}/api/accounts/authorize?response_type=code&code_challenge_method=S256"
@@ -225,7 +225,7 @@ priv fn Store.authorize(s: Store, listener: std.os.Fd, client: str, host: str, s
 }
 
 /// The query of the browser's visit to the callback address.
-priv fn wait_for_browser(listener: std.os.Fd, mut child: std.sys.IoChild, state: str, stop: base.Stop, id: u64) -> str needs { std.sys.Host } fails { base.Fault } {
+priv fn wait_for_browser(listener: std.os.Fd, mut child: std.sys.IoChild, state: str, stop: base.Stop, id: u64) -> str needs { base.Work } fails { base.Fault } {
     loop {
         if stop.hit(id) { fail .Cancelled }
         let exit = child.try_wait() ?? .None

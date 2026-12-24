@@ -13,6 +13,8 @@ pub struct Request {
     pub headers: Vec<str>
     pub body: Option<str>
     pub seconds: u64
+    /// The folder for a body that is too long for the command line of curl.
+    pub temp: str
 }
 
 pub enum Pull {
@@ -85,11 +87,11 @@ priv fn config(r: Request, spool: str) -> str fails { base.Fault } {
     out
 }
 
-pub fn open(r: Request) -> Stream needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } fails { base.Fault } {
+pub fn open(r: Request) -> Stream needs { std.sys.Process, std.sys.Fs, std.sys.Random } fails { base.Fault } {
     let spool = ""
     if r.body is .Some(body) {
         if body.len() > INLINE_BODY {
-            spool = std.path.join(base.temp_dir(), "mouse-request-${base.token()?}")
+            spool = std.path.join(r.temp, "mouse-request-${base.token()?}")
             base.create_private(spool, body)?
         }
     }
@@ -183,7 +185,7 @@ pub fn Stream.close(move s: Stream) needs { std.sys.Process, std.sys.Fs } {
 }
 
 /// A complete small response. Fails when it exceeds `limit` bytes or `stop` reaches `id`.
-pub fn fetch(r: Request, limit: u64, stop: base.Stop, id: u64) -> Response needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } fails { base.Fault } {
+pub fn fetch(r: Request, limit: u64, stop: base.Stop, id: u64) -> Response needs { std.sys.Process, std.sys.Fs, std.sys.Random } fails { base.Fault } {
     let s = open(r)?
     let fault: Option<base.Fault> = loop {
         if stop.hit(id) { break .Some(.Cancelled) }

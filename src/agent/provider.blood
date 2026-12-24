@@ -25,11 +25,11 @@ pub struct Model {
 
 const CATALOG_BYTES: u64 = 16777216
 
-priv fn Provider.request(p: Provider, path: str, key: str, body: Option<str>) -> web.Request {
+fn Provider.request(p: Provider, path: str, key: str, body: Option<str>) -> web.Request {
     let start = if p.address.len() > 0 { p.address.clone() } else if p.name == auth.CHAT { "https://api.openai.com/v1" } else { "https://openrouter.ai/api/v1" }
     let headers: Vec<str> = ["Authorization: Bearer $key", "Content-Type: application/json"]
     if body.is_some() { headers.push("Accept: text/event-stream") }
-    web.Request { method: if body.is_some() { "POST" } else { "GET" }, url: "$start$path", headers: headers, body: body.clone(), seconds: 300 }
+    web.Request { method: if body.is_some() { "POST" } else { "GET" }, url: "$start$path", headers: headers, body: body.clone(), seconds: 300, temp: p.store.env.temp_dir() }
 }
 
 /// Explains a refused request.
@@ -42,14 +42,14 @@ fn Provider.refusal(p: Provider, path: str, status: u64, after: str) -> base.Fau
     }
 }
 
-fn Provider.get(p: Provider, path: str, key: str, stop: base.Stop, id: u64) -> std.bytes.Bytes needs { std.sys.Host } fails { base.Fault } {
+fn Provider.get(p: Provider, path: str, key: str, stop: base.Stop, id: u64) -> std.bytes.Bytes needs { base.Work } fails { base.Fault } {
     let r = web.fetch(p.request(path, key, .None), CATALOG_BYTES, stop, id)?
     if r.status != 200 { fail p.refusal(path, r.status, r.retry_after) }
     r.body.clone()
 }
 
 /// The models of this account that can use tools.
-pub fn Provider.models(p: Provider, key: str, stop: base.Stop, id: u64) -> Vec<Model> needs { std.sys.Host } fails { base.Fault } {
+pub fn Provider.models(p: Provider, key: str, stop: base.Stop, id: u64) -> Vec<Model> needs { base.Work } fails { base.Fault } {
     // OpenRouter lists models for any key, so check the key first.
     if p.name == auth.ROUTER { let _ = p.get("/key", key, stop, id)? }
     let body = p.get("/models", key, stop, id)?

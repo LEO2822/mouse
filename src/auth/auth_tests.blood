@@ -41,7 +41,7 @@ const MODULUS: str = "89b8aa6839d91280b97c083660cbb853b63ce5a6a78485c793503f114e
 const PRIVATE: str = "2a7623240b61e0108c1fafb0845b8b335426a66fa18a7c6cb200b5d13218d2c5ae7ed94d93a7401042a2550d7754f72ee2e927e896d8c8d98412e8b20725cf2454409757d37bb02b015664b5cff9625a5ad0345a0175810edca0f95a3b10b8ea4666c357c7205da77f25e14b4afa7fa6e5e826ab2342d0d532c8740138cacf69b154299e58db8117063a588489660b3facc1a28ed8c6593de723a5bf6f91f995e3d10ffcde1b7c8ba2b4cbc4b44da775463f64dca995a772262d59f44f8d4ebfc07042a51edc5d27c6c9239cbf5d9da9c6aca306775bea6fac40ad0a65759d11807537ad9f5a418796c1a27790e2ec02da460071e6540360da9aed2872a98af1"
 
 fn test_store(dir: str) -> Store needs { std.sys.Fs, std.sys.Process } fails { base.Fault } {
-    let s = Store { dir: dir.clone(), issuer: "http://127.0.0.1:9", key_tool: std.path.join(dir, "keys"), browser: std.path.join(dir, "browser") }
+    let s = Store { dir: dir.clone(), issuer: "http://127.0.0.1:9", key_tool: std.path.join(dir, "keys"), browser: std.path.join(dir, "browser"), env: base.Env { vars: [("TMPDIR", dir.clone())] } }
     base.write_private(s.key_tool, KEY_TOOL)?
     base.write_private(s.browser, BROWSER)?
     let _ = base.run_tool("/bin/chmod", ["700", s.key_tool.clone(), s.browser.clone()], "")?
@@ -75,7 +75,7 @@ priv fn account_server(n: u64, r: web.Incoming) -> demo.Reply {
     demo.Reply.text("{\"access_token\":\"short\",\"refresh_token\":\"first\",\"id_token\":\"$token.$signature\",\"expires_in\":1,\"scope\":\"$SCOPES\"}")
 }
 
-priv fn sign_in_twice(s: Store, stop: base.Stop) -> str needs { std.sys.Host } fails { base.Fault } {
+priv fn sign_in_twice(s: Store, stop: base.Stop) -> str needs { base.Work } fails { base.Fault } {
     s.login(stop, 1)?
     let first = s.load()?
     let key = s.token(CHAT, stop, 1)?
@@ -146,7 +146,7 @@ test "only one session can hold the account lock" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("mouse-lock")?
         defer std.r#test.TempDir.close_quiet(move t)
-        let s = Store.system(t.path())
+        let s = Store.system(t.path(), base.Env { vars: [] })
         let first = s.lock()?
         let refused = locked_out(s)
         std.sys.Fs.close_quiet(move first)
@@ -164,6 +164,10 @@ test "keys and tokens are stored without readable secrets" {
         s.save_key("example")?
         assert read_key(s.key_tool, ROUTER)? == "example"
         assert (try s.save_key("two words")).is_err()
+        assert s.router_key()? == "example"
+        let named = s.clone()
+        named.env.vars.push(("OPENROUTER_API_KEY", " override "))
+        assert named.router_key()? == "override"
         let token = Session { refresh: "long-secret", access: std.text.repeat("z", 8192), expires: std.time.Timestamp { ns: 1_700_000_000_123_000_000 } }
         s.save(token)?
         let back = s.load()?
