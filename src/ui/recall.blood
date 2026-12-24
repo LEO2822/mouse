@@ -1,0 +1,57 @@
+namespace ui
+
+const MAX_PROMPTS: u64 = 100
+
+/// Earlier prompts. Offset zero is the unsent draft. Edits belong to this browsing session only.
+struct Prompts {
+    items: Vec<str> = []
+    offset: u64 = 0
+    drafts: Map<u64, str> = Map.new<u64, str>()
+}
+
+fn Prompts.reset(mut h: Prompts) {
+    h.offset = 0
+    h.drafts = Map.new<u64, str>()
+}
+
+fn Prompts.add(mut h: Prompts, text: str) {
+    h.reset()
+    let n = h.items.len()
+    if text.len() == 0 || (n > 0 && h.items[n - 1] == text) { return }
+    if n == MAX_PROMPTS { h.items = h.items.slice(1, n) }
+    h.items.push(text.clone())
+}
+
+fn Prompts.past(h: Prompts, offset: u64) -> str { h.items[h.items.len() - offset].clone() }
+
+/// Shows an earlier or later prompt. False when the key should move the cursor instead.
+fn Prompts.browse(mut h: Prompts, mut e: Editor, up: bool) -> bool {
+    if e.selection().is_some() { return false }
+    let rows = e.rows()
+    let here = e.cursor_row(rows)
+    let next = h.offset
+    if up {
+        if here > 0 { return false }
+        if e.at > 0 {
+            e.go(0)
+            return true
+        }
+        if next == h.items.len() { return true }
+        next += 1
+    } else {
+        if here + 1 < rows.len() { return false }
+        if e.at < e.text.len() {
+            e.go(e.text.len())
+            return true
+        }
+        if next == 0 { return true }
+        next -= 1
+    }
+    if h.offset == 0 || e.text != h.past(h.offset) { h.drafts.insert(h.offset, e.text.clone()) }
+    else { let _ = h.drafts.remove(h.offset) }
+    let text = h.drafts.get(next) ?? (if next == 0 { "" } else { h.past(next) })
+    e.set(text)
+    h.offset = next
+    if next == 0 { h.reset() }
+    true
+}

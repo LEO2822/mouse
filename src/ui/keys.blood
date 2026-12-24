@@ -1,0 +1,177 @@
+namespace ui
+
+enum Input {
+    /// `name` is like "ctrl+t" or "up". `text` is what the key types, if anything.
+    Key { name: str, text: str }
+    Paste { text: str }
+}
+
+const PASTE_END: str = "\u{1b}[201~"
+const PASTE_BYTES: u64 = 1048576
+
+/// Takes all complete keys out of `buf`. A lone escape byte stays until `flush`,
+/// because it may be the start of a longer sequence.
+fn read_keys(mut buf: std.bytes.Bytes, flush: bool) -> Vec<Input> {
+    let out: Vec<Input> = []
+    let at: u64 = 0
+    while at < buf.len() {
+        let next = read_key(buf, at, flush, mut out)
+        if next == at { break }
+        at = next
+    }
+    buf.consume(at)
+    out
+}
+
+/// Reads one key at `at` and returns the position after it, or `at` when more bytes are needed.
+priv fn read_key(b: std.bytes.Bytes, at: u64, flush: bool, mut out: Vec<Input>) -> u64 {
+    let c = b.byte(at)
+    if c != 27 { return read_plain(b, at, "", mut out) }
+    if at + 1 == b.len() {
+        if !flush { return at }
+        out.push(.Key { name: "esc", text: "" })
+        return at + 1
+    }
+    let d = b.byte(at + 1)
+    if d == '[' { return read_csi(b, at, flush, "", mut out) }
+    if d == 'O' {
+        if at + 2 == b.len() { return if flush { read_plain(b, at + 1, "alt+", mut out) } else { at } }
+        let name = letter_key(b.byte(at + 2))
+        if name.len() > 0 { out.push(.Key { name: name, text: "" }) }
+        return at + 3
+    }
+    if d == 27 {
+        // Some terminals send alt+arrow as an escape before the arrow.
+        if at + 2 < b.len() && b.byte(at + 2) == '[' { return read_csi(b, at + 1, flush, "alt+", mut out) }
+        out.push(.Key { name: "esc", text: "" })
+        return at + 1
+    }
+    let next = read_plain(b, at + 1, "alt+", mut out)
+    if next == at + 1 { at } else { next }
+}
+
+/// A key that is one character or one control byte.
+priv fn read_plain(b: std.bytes.Bytes, at: u64, prefix: str, mut out: Vec<Input>) -> u64 {
+    let c = b.byte(at)
+    let size: u64 = if c < 128 { 1 } else if c >= 240 { 4 } else if c >= 224 { 3 } else { 2 }
+    if at + size > b.len() { return at }
+    let text = std.text.from_utf8_lossy(b.view_range(at, at + size))
+    let control = control_key(c)
+    if control.len() > 0 { out.push(.Key { name: "$prefix$control", text: "" }) }
+    else if prefix.len() > 0 {
+        let upper = c >= 'A' && c <= 'Z'
+        out.push(.Key { name: "$prefix${if upper { "shift+${text.lower()}" } else { text }}", text: "" })
+    } else { out.push(.Key { name: text.clone(), text: text }) }
+    at + size
+}
+
+priv fn control_key(c: u8) -> str {
+    match c {
+        9 => "tab",
+        10 => "ctrl+j",
+        13 => "enter",
+        27 => "esc",
+        127 => "backspace",
+        0 => "ctrl+space",
+        _ => if c < 27 { "ctrl+${std.text.from_scalar((c + 96).to_u32())}" } else if c < 32 { "ctrl+${std.text.from_scalar((c + 64).to_u32())}" } else { "" },
+    }
+}
+
+priv fn letter_key(c: u8) -> str {
+    match c {
+        'A' => "up",
+        'B' => "down",
+        'C' => "right",
+        'D' => "left",
+        'F' => "end",
+        'H' => "home",
+        'M' => "enter",
+        'Z' => "shift+tab",
+        _ => "",
+    }
+}
+
+priv fn number_key(n: u64) -> str {
+    match n {
+        1 | 7 => "home",
+        3 => "delete",
+        4 | 8 => "end",
+        5 => "pgup",
+        6 => "pgdown",
+        _ => "",
+    }
+}
+
+/// Keys of the number pad in the keyboard protocol of kitty.
+priv fn pad_key(n: u64) -> str {
+    let names = "0 1 2 3 4 5 6 7 8 9 . / * - + enter = , left right up down pgup pgdown home end insert delete".split(" ")
+    if n >= 57399 && n - 57399 < names.len() { names[n - 57399].clone() } else { "" }
+}
+
+priv fn modifiers(n: u64) -> str {
+    let bits = if n > 0 { n - 1 } else { 0 }
+    let out = ""
+    for (bit, name) in [(4u64, "ctrl+"), (2u64, "alt+"), (1u64, "shift+"), (8u64, "super+"), (16u64, "hyper+"), (32u64, "meta+")] {
+        if bits / bit % 2 == 1 { out.push(name) }
+    }
+    out
+}
+
+/// A key given by its Unicode number and modifiers.
+priv fn code_key(code: u64, mods: u64) -> Input {
+    let held = modifiers(mods)
+    let name = if code < 128 { control_key(code.to_u8()) } else { pad_key(code) }
+    if name.len() == 0 {
+        if code >= 57344 && code <= 63743 { return .Key { name: "", text: "" } }
+        name = std.text.from_scalar(code.to_u32())
+    }
+    let types = name.char_count() == 1 && (held.len() == 0 || held == "shift+")
+    if types { return .Key { name: name.clone(), text: if held.len() > 0 { name.upper() } else { name } } }
+    .Key { name: "$held${name.lower()}", text: "" }
+}
+
+/// Reads a sequence that starts with "ESC [".
+priv fn read_csi(b: std.bytes.Bytes, at: u64, flush: bool, prefix: str, mut out: Vec<Input>) -> u64 {
+    let end = at + 2
+    while end < b.len() && (b.byte(end) < 64 || b.byte(end) > 126) { end += 1 }
+    if end == b.len() {
+        if !flush && end - at < 64 { return at }
+        // Not a sequence after all. Drop it instead of typing its bytes.
+        return b.len()
+    }
+    let last = b.byte(end)
+    let body = std.text.from_utf8_lossy(b.view_range(at + 2, end))
+    if last == '~' && body == "200" {
+        let stop = std.bytes.find(b, end + 1, b.len(), std.bytes.of_str(PASTE_END))
+        if stop == b.len() && b.len() - end < PASTE_BYTES { return at }
+        out.push(.Paste(std.text.from_utf8_lossy(b.view_range(end + 1, stop))))
+        return std.num.min(stop + PASTE_END.len(), b.len())
+    }
+    let n = numbers(body)
+    let mods = if n.len() > 1 { n[1] } else { 0 }
+    // The keyboard protocol of kitty can also report releases.
+    if body.split(";").len() > 1 && body.ends_with(":3") { return end + 1 }
+    let input: Input = if last == 'u' && n.len() > 0 { code_key(n[0], mods) }
+        else if last == '~' && n.len() == 3 && n[0] == 27 { code_key(n[2], mods) }
+        else if last == 'M' { .Key { name: "", text: "" } }
+        else {
+            let name = if last == '~' && n.len() > 0 { number_key(n[0]) } else { letter_key(last) }
+            .Key { name: if name.len() > 0 { "$prefix${modifiers(mods)}$name" } else { "" }, text: "" }
+        }
+    if input is .Key { name, .. } {
+        if name.len() > 0 { out.push(input.clone()) }
+    }
+    end + 1
+}
+
+/// The first number of every field in "1;2:3;4".
+priv fn numbers(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.len() == 0 { return out }
+    for field in s.split(";") {
+        let first = field.split(":")[0].clone()
+        let n: Option<u64> = try std.num.parse_u64(first)
+        out.push(std.num.min(n ?? 0, 1114111))
+    }
+    out
+}

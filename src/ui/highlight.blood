@@ -1,0 +1,101 @@
+namespace ui
+
+const GO_WORDS: str = " break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false "
+const JS_WORDS: str = " as async await break case class const continue declare default else enum export extends false for from function if implements import in interface let new null of private public return static switch this throw true try catch type typeof undefined var while yield "
+const PYTHON_WORDS: str = " and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None not or pass raise return True try while with yield "
+const RUST_WORDS: str = " as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while "
+const SHELL_WORDS: str = " case do done echo elif else esac exit export fi for function if in local printf return set then unset while "
+
+priv struct Grammar {
+    words: str
+    hash: bool = false
+    slash: bool = false
+    ticks: bool = false
+}
+
+priv fn grammar(language: str) -> Option<Grammar> {
+    match language.lower() {
+        "go" | "golang" => .Some(Grammar { words: GO_WORDS, slash: true, ticks: true }),
+        "js" | "jsx" | "javascript" | "ts" | "tsx" | "typescript" => .Some(Grammar { words: JS_WORDS, slash: true, ticks: true }),
+        "rs" | "rust" => .Some(Grammar { words: RUST_WORDS, slash: true }),
+        "py" | "python" => .Some(Grammar { words: PYTHON_WORDS, hash: true }),
+        "sh" | "bash" | "shell" | "zsh" => .Some(Grammar { words: SHELL_WORDS, hash: true, ticks: true }),
+        "json" | "jsonc" => .Some(Grammar { words: " true false null ", slash: true }),
+        _ => .None,
+    }
+}
+
+priv fn is_name_start(b: u8) -> bool { std.text.is_ascii_alpha(b) || b == '_' || b == '$' }
+
+/// The end of the token at `i`, or `i` when the byte there has no meaning of its own.
+priv fn token_end(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if is_name_start(b) { return s.skip_bytes(i, |c| is_name_start(c) || std.text.is_ascii_digit(c)) }
+    if std.text.is_ascii_digit(b) {
+        let end = s.skip_bytes(i, |c| std.text.is_ascii_digit(c))
+        if end + 1 < s.len() && s.byte(end) == '.' && std.text.is_ascii_digit(s.byte(end + 1)) { return s.skip_bytes(end + 1, |c| std.text.is_ascii_digit(c)) }
+        return end
+    }
+    if b == '/' && i + 1 < s.len() && (s.byte(i + 1) == '/' || s.byte(i + 1) == '*') { return i + 2 }
+    if b == '"' || b == '\'' || b == '`' || b == '#' { return i + 1 }
+    i
+}
+
+/// Colors one line of a code block.
+fn Transcript.highlight(mut t: Transcript, line: str) -> str {
+    let name = t.language.lower()
+    if name == "diff" || name == "patch" {
+        if line.starts_with("+") { return MINT.render(line) }
+        if line.starts_with("-") { return WARN.render(line) }
+        if line.starts_with("@@") { return CODE.render(line) }
+        return line.clone()
+    }
+    let found = grammar(name)
+    if found is .Some(g) { return t.color(line, g) }
+    line.clone()
+}
+
+fn Transcript.color(mut t: Transcript, line: str, g: Grammar) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < line.len() {
+        if t.comment {
+            let end = line.find_from("*/", i) ?? line.len()
+            t.comment = end == line.len()
+            let stop = std.num.min(end + 2, line.len())
+            out.push(DIM.render(line[i..stop]))
+            i = stop
+            continue
+        }
+        let end = token_end(line, i)
+        if end == i {
+            let next = i + line.decode_char(i).len
+            out.push(line[i..next])
+            i = next
+            continue
+        }
+        let word = line[i..end].clone()
+        let first = word.byte(0)
+        if (g.slash && word == "//") || (g.hash && word == "#") {
+            out.push(DIM.render(line[i..]))
+            break
+        }
+        if g.slash && word == "/*" {
+            t.comment = true
+            out.push(DIM.render(word))
+        } else if word == "\"" || word == "'" || (g.ticks && word == "`") {
+            while end < line.len() {
+                let b = line.byte(end)
+                end += 1
+                if b == first { break }
+                if b == '\\' && end < line.len() { end += line.decode_char(end).len }
+            }
+            out.push(MINT.render(line[i..end]))
+        } else if std.text.is_ascii_digit(first) { out.push(WARN.render(word)) }
+        else if g.words.contains(" $word ") { out.push(ACCENT.render(word)) }
+        else if first == '$' || (is_name_start(first) && end < line.len() && line.byte(end) == '(') { out.push(CODE.render(word)) }
+        else { out.push(word) }
+        i = end
+    }
+    out
+}

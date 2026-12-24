@@ -1,0 +1,64 @@
+namespace demo
+
+// A small HTTP server on this machine for tests and the terminal demo. It is not part of Mouse itself.
+
+pub struct Chunk {
+    pub text: str
+    pub wait_ms: u64 = 0
+}
+
+pub struct Reply {
+    pub status: u64 = 200
+    /// Extra header lines, each ending in CRLF.
+    pub head: str = ""
+    pub chunks: Vec<Chunk> = []
+    /// Keep the connection open after the last chunk until the client leaves.
+    pub hang: bool = false
+}
+
+pub fn Reply.text(s: str) -> Reply { Reply { chunks: [Chunk { text: s.clone() }] } }
+
+/// Answers one connection at a time until `stop` is cancelled. `answer` gets the number of the request, from 0.
+pub fn serve(listener: std.os.Fd, seen: std.sync.Channel<web.Incoming>, stop: base.Stop, answer: fn(u64, web.Incoming) -> Reply) needs { std.sys.Net, std.sys.Clock } {
+    let count: u64 = 0
+    while !stop.hit(1) {
+        let accepted = try std.sys.Net.accept_nonblocking(listener)
+        match move accepted {
+            .Ok(client) => {
+                if web.receive(client, stop, 1) is .Some(r) {
+                    let reply = answer(count, r)
+                    count += 1
+                    let _ = seen.try_send(r.clone())
+                    respond(client, reply, stop)
+                }
+                std.sys.Net.close_quiet(move client)
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(2)),
+        }
+    }
+}
+
+/// Waits, but returns true at once when the client leaves or the server stops.
+priv fn gone(client: std.os.Fd, stop: base.Stop, wait_ms: u64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + wait_ms * 1_000_000
+    let rest = std.bytes.Bytes.new()
+    loop {
+        if stop.hit(1) { return true }
+        let got = try std.sys.Net.recv(client, mut rest)
+        match got {
+            .Ok(n) => if n == 0 { return true },
+            .Err(e) => if !(e.kind is .WouldBlock) { return true },
+        }
+        if std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+priv fn respond(client: std.os.Fd, reply: Reply, stop: base.Stop) needs { std.sys.Net, std.sys.Clock } {
+    let head = "HTTP/1.1 ${web.status_text(reply.status)}\r\nConnection: close\r\n${reply.head}\r\n"
+    if !web.send(client, head) { return }
+    for c in reply.chunks {
+        if !web.send(client, c.text) || gone(client, stop, c.wait_ms) { return }
+    }
+    while reply.hang && !gone(client, stop, 50) {}
+}

@@ -1,0 +1,152 @@
+namespace agent
+
+pub const DEFAULT_STEPS: u64 = 16
+pub const DEFAULT_COMMANDS: u64 = 32
+
+pub struct Provider {
+    pub name: str
+    pub model: str = ""
+    pub effort: str = ""
+    pub window: u64 = 0
+    pub previous_tokens: u64 = 0
+    pub steps: u64 = DEFAULT_STEPS
+    pub commands: u64 = DEFAULT_COMMANDS
+    pub store: auth.Store
+    /// Replaces the provider's address. Only tests and the demo set it.
+    pub address: str = ""
+}
+
+pub struct Model {
+    pub id: str
+    pub label: str
+    pub efforts: Vec<str>
+    pub context: u64
+}
+
+const CATALOG_BYTES: u64 = 16777216
+
+fn Provider.request(p: Provider, path: str, key: str, body: Option<str>) -> web.Request {
+    let start = if p.address.len() > 0 { p.address.clone() } else if p.name == auth.CHAT { "https://api.openai.com/v1" } else { "https://openrouter.ai/api/v1" }
+    let headers: Vec<str> = ["Authorization: Bearer $key", "Content-Type: application/json"]
+    if body.is_some() { headers.push("Accept: text/event-stream") }
+    web.Request { method: if body.is_some() { "POST" } else { "GET" }, url: "$start$path", headers: headers, body: body.clone(), seconds: 300, temp: p.store.env.temp_dir() }
+}
+
+/// Explains a refused request.
+fn Provider.refusal(p: Provider, path: str, status: u64, after: str) -> base.Fault {
+    match status {
+        401 | 403 => .Login,
+        402 => base.message("provider requires more credits"),
+        408 | 429 | 500 | 502 | 503 | 504 => .Temporary { text: "${p.name}: ${web.status_text(status)}", after: after.clone() },
+        _ => base.message("${p.name} $path: ${web.status_text(status)}"),
+    }
+}
+
+fn Provider.get(p: Provider, path: str, key: str, stop: base.Stop, id: u64) -> std.bytes.Bytes needs { base.Work } fails { base.Fault } {
+    let r = web.fetch(p.request(path, key, .None), CATALOG_BYTES, stop, id)?
+    if r.status != 200 { fail p.refusal(path, r.status, r.retry_after) }
+    r.body.clone()
+}
+
+/// The models of this account that can use tools.
+pub fn Provider.models(p: Provider, key: str, stop: base.Stop, id: u64) -> Vec<Model> needs { base.Work } fails { base.Fault } {
+    // OpenRouter lists models for any key, so check the key first.
+    if p.name == auth.ROUTER { let _ = p.get("/key", key, stop, id)? }
+    let body = p.get("/models", key, stop, id)?
+    let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail base.message("invalid model list from the provider") }
+    let models: Vec<Model> = []
+    if doc.root().get("data") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at(i) is .Some(m) {
+                let name = str_at(m, "id")
+                if name.len() == 0 || !strings_at(m, "supported_parameters").contains("tools") { continue }
+                let levels: Vec<str> = []
+                let mandatory = false
+                if m.get("reasoning") is .Some(r) {
+                    levels = strings_at(r, "supported_efforts")
+                    if r.get("supported_efforts") is .Some(e) {
+                        // null means every level.
+                        if e.is_null() { levels = EFFORTS.split(" ") }
+                    }
+                    if r.get("mandatory") is .Some(b) { mandatory = b.as_bool() ?? false }
+                }
+                models.push(Model { id: name.clone(), label: name, context: num_at(m, "context_length"), efforts: ordered_efforts(levels, mandatory) })
+            }
+        }
+    }
+    if doc.root().get("models") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at(i) is .Some(m) {
+                if str_at(m, "visibility") != "list" || str_at(m, "slug").len() == 0 { continue }
+                let levels: Vec<str> = []
+                if m.get("supported_reasoning_levels") is .Some(all) {
+                    for k in 0..all.len() {
+                        if all.at(k) is .Some(level) { levels.push(str_at(level, "effort")) }
+                    }
+                }
+                models.push(Model { id: str_at(m, "slug"), label: str_at(m, "display_name"), context: num_at(m, "context_window"), efforts: ordered_efforts(levels, false) })
+            }
+        }
+    }
+    if models.len() == 0 { fail base.message("no available models with tool support") }
+    models
+}
+
+priv fn strings_at(n: std.json.DocNode, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if n.get(key) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at(i) is .Some(v) { out.push(v.as_str() ?? "") }
+        }
+    }
+    out
+}
+
+const EFFORTS: str = "none minimal low medium high xhigh max"
+
+/// Known levels in order. Levels Mouse does not know yet, such as "ultra", follow in provider order.
+priv fn ordered_efforts(supported: Vec<str>, mandatory: bool) -> Vec<str> {
+    let known = EFFORTS.split(" ")
+    let out: Vec<str> = []
+    for level in known {
+        if (level != "none" || !mandatory) && supported.contains(level) { out.push(level.clone()) }
+    }
+    for level in supported {
+        if level.len() > 0 && !out.contains(level) && !known.contains(level) { out.push(level.clone()) }
+    }
+    out
+}
+
+/// Nanoseconds to wait before trying again. Zero means that the fault is final.
+priv fn retry_delay(f: base.Fault, attempt: u64, wall_ns: i64) -> u64 {
+    if attempt >= 2 { return 0 }
+    match f {
+        .Temporary { after, .. } => {
+            let wait: i64 = if attempt == 0 { 1_000_000_000 } else { 2_000_000_000 }
+            let number: Option<u64> = try std.num.parse_u64(after)
+            if number is .Some(seconds) {
+                if seconds > 30 { return 0 }
+                wait = std.num.max(wait, seconds.to_i64() * 1_000_000_000)
+            } else if http_date(after) is .Some(at) {
+                wait = std.num.max(wait, at - wall_ns)
+            }
+            if wait > 30_000_000_000 { 0 } else { wait.to_u64() }
+        },
+        _ => 0,
+    }
+}
+
+/// Reads a date like "Sun, 06 Nov 1994 08:49:37 GMT" as nanoseconds since 1970.
+priv fn http_date(s: str) -> Option<i64> {
+    let p = s.split(" ")
+    if p.len() != 6 || p[5] != "GMT" || p[1].len() != 2 || p[2].len() != 3 { return .None }
+    let month = "JanFebMarAprMayJunJulAugSepOctNovDec".find(p[2]) ?? 99
+    if month % 3 != 0 { return .None }
+    let m = "${month / 3 + 1}"
+    if m.len() == 1 { m = "0$m" }
+    let t = try std.time.parse_rfc3339("${p[3]}-$m-${p[1]}T${p[4]}Z")
+    match t {
+        .Ok(at) => .Some(at.ns),
+        .Err(_) => .None,
+    }
+}

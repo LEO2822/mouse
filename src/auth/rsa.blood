@@ -1,0 +1,105 @@
+namespace auth
+
+// Checks RS256 signatures. Every value here is public, so constant time is not needed.
+// Numbers are little-endian lists of 32-bit digits.
+
+const DIGIT: u64 = 4294967296
+
+priv fn digits(bytes: [u8]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = bytes.len
+    for i in 0..(n + 3) / 4 {
+        let d: u64 = 0
+        for k in 0..4 {
+            let at = i * 4 + (3 - k)
+            d = d * 256 + if at < n { bytes[n - 1 - at].to_u64() } else { 0 }
+        }
+        out.push(d)
+    }
+    out
+}
+
+/// a = a + b mod n. Both inputs are below n.
+priv fn add_mod(mut a: Vec<u64>, b: Vec<u64>, n: Vec<u64>) {
+    let carry: u64 = 0
+    for i in 0..n.len() {
+        let sum = a[i] + b[i] + carry
+        a[i] = sum % DIGIT
+        carry = sum / DIGIT
+    }
+    let above = carry > 0
+    if !above {
+        above = true
+        for k in 0..n.len() {
+            let i = n.len() - 1 - k
+            if a[i] != n[i] {
+                above = a[i] > n[i]
+                break
+            }
+        }
+    }
+    if above {
+        let borrow: u64 = 0
+        for i in 0..n.len() {
+            let have = a[i] + DIGIT - n[i] - borrow
+            a[i] = have % DIGIT
+            borrow = if have < DIGIT { 1 } else { 0 }
+        }
+    }
+}
+
+priv fn mul_mod(a: Vec<u64>, b: Vec<u64>, n: Vec<u64>) -> Vec<u64> {
+    let r: Vec<u64> = []
+    for _ in 0..n.len() { r.push(0) }
+    for k in 0..n.len() * 32 {
+        let bit = n.len() * 32 - 1 - k
+        let twice = r.clone()
+        add_mod(mut r, twice, n)
+        if (b[bit / 32] >> (bit % 32)) & 1 == 1 { add_mod(mut r, a, n) }
+    }
+    r
+}
+
+/// base ^ exponent mod modulus, all big-endian. The result is as long as the modulus.
+priv fn power(value: [u8], exponent: [u8], modulus: [u8]) -> Vec<u8> {
+    let n = digits(modulus)
+    let x = digits(value)
+    while x.len() < n.len() { x.push(0) }
+    let r: Vec<u64> = [1]
+    while r.len() < n.len() { r.push(0) }
+    let started = false
+    for i in 0..exponent.len * 8 {
+        if started { r = mul_mod(r, r, n) }
+        if (exponent[i / 8] >> (7 - i % 8).to_u8()) & 1u8 == 1u8 {
+            r = mul_mod(r, x, n)
+            started = true
+        }
+    }
+    let out: Vec<u8> = []
+    for i in 0..modulus.len {
+        let at = modulus.len - 1 - i
+        out.push((r[at / 4] >> (at % 4 * 8) & 255).to_u8())
+    }
+    out
+}
+
+/// The padded SHA-256 block of PKCS #1 v1.5 that a valid signature must decrypt to.
+priv fn padded(message: [u8], size: u64) -> Vec<u8> {
+    let prefix = std.text.from_hex("3031300d060960864801650304020105000420") catch { std.Malformed { .. } => [] }
+    let digest = std.crypto.sha256(message)
+    let out: Vec<u8> = [0u8, 1u8]
+    while out.len() + 1 + prefix.len() + 32 < size { out.push(255u8) }
+    out.push(0u8)
+    for b in prefix { out.push(b) }
+    for b in digest { out.push(b) }
+    out
+}
+
+/// True when `signature` is a valid RS256 signature of `message`.
+pub fn rs256(message: [u8], signature: [u8], modulus: [u8], exponent: [u8]) -> bool {
+    if modulus.len < 256 || modulus.len > 1024 || modulus[0] == 0u8 || signature.len != modulus.len { return false }
+    if exponent.len == 0 || exponent.len > 4 { return false }
+    // The arithmetic needs a signature below the modulus.
+    if !(std.bytes.cmp(signature, modulus) is .Less) { return false }
+    std.bytes.eq(power(signature, exponent, modulus), padded(message, modulus.len))
+}

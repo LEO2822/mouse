@@ -1,0 +1,142 @@
+namespace agent
+
+@derive(Eq)
+pub enum Mode { Restricted, Auto, Full }
+
+pub fn Mode.text(m: Mode) -> str {
+    match m {
+        .Restricted => "restricted",
+        .Auto => "auto",
+        .Full => "full access",
+    }
+}
+
+const SANDBOX: str = "/usr/bin/sandbox-exec"
+const COMMAND_NS: u64 = 120_000_000_000
+/// How long output may stay open after Bash exits.
+const LINGER_NS: u64 = 1_000_000_000
+const PUMP_BYTES: u64 = 65536
+
+const READ_ONLY: str = "(version 1)
+(deny default)
+(import \"system.sb\")
+(allow process-exec process-fork sysctl-read file-read-metadata)
+(allow file-read* (subpath \"/bin\") (subpath \"/usr/bin\") (literal \"/dev/null\")
+    (subpath (param \"ROOT\")) (subpath (param \"LOGS\")))"
+
+/// One Bash command. It runs in its own process group, so stopping it also stops its children.
+struct Job {
+    /// Its place among the calls of one reply.
+    call: u64
+    /// The message that receives the result, once the job moves to the background.
+    index: u64 = 0
+    background: bool = false
+    command: str
+    isolated: bool
+    priv child: std.sys.IoChild
+    output: Output
+    priv deadline: u64
+    priv eof: bool = false
+    priv exited: u64 = 0
+    /// How it ended. Empty while it runs.
+    status: str = ""
+    clean: bool = false
+}
+
+priv fn can_isolate() -> bool needs { std.sys.Fs } { std.os.macos() && (std.sys.Fs.exists(SANDBOX) ?? false) }
+
+/// Variables that commands must not inherit.
+priv fn hidden(name: str) -> bool {
+    match std.text.ascii_upper_str(name) {
+        "MOUSE_LOG_DIR" | "OPENROUTER_API_KEY" | "OPENAI_API_KEY" | "BASH_ENV" => true,
+        _ => false,
+    }
+}
+
+priv fn start_job(call: u64, dir: str, command: str, isolated: bool, logs: str, inherit: base.Env, limit_ns: u64) -> Job needs { base.Work } fails { base.Fault } {
+    let args: Vec<str> = ["--noprofile", "--norc", "-o", "pipefail", "-c", command.clone()]
+    let program = "/bin/bash"
+    let env: Vec<str> = []
+    if isolated {
+        let root = base.real_path(dir)?
+        let logs_at = if logs.len() > 0 { logs.clone() } else { root.clone() }
+        let all: Vec<str> = ["-p", READ_ONLY, "-D", "ROOT=$root", "-D", "LOGS=$logs_at", program]
+        for a in args { all.push(a.clone()) }
+        args = all
+        program = SANDBOX
+        env = ["PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", "TERM=dumb", "HOME=$dir"]
+    } else {
+        for (name, value) in inherit.vars {
+            if name.len() > 0 && !hidden(name) { env.push("$name=$value") }
+        }
+    }
+    if logs.len() > 0 { env.push("MOUSE_LOG_DIR=$logs") }
+    let c = std.sys.command(program)
+    c.args = args
+    c.cwd = dir.clone()
+    c.env = .Some(env)
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    Job { call: call, command: command.clone(), isolated: isolated, child: move child, output: new_output(), deadline: std.sys.Clock.now() + limit_ns }
+}
+
+/// Collects output for up to `wait_ns` and notices the end.
+fn Job.pump(mut j: Job, wait_ns: u64) needs { std.sys.Clock } {
+    if j.status.len() > 0 { return }
+    let wait = wait_ns
+    let taken: u64 = 0
+    // Drain what is ready, but return in time for deadlines, stops and other jobs.
+    while !j.eof && taken < PUMP_BYTES {
+        let got = std.bytes.Bytes.new()
+        let read = try j.child.read_stdout_within(mut got, wait)
+        if read is .Err(e) {
+            if !(e.kind is .TimedOut) { j.eof = true }
+            break
+        }
+        if got.len() == 0 { j.eof = true } else { j.output.add(got) }
+        taken += got.len()
+        wait = 0
+    }
+    let now = std.sys.Clock.now()
+    let exit = if j.eof { j.child.wait_within(wait) ?? .None } else { j.child.try_wait() ?? .None }
+    if exit is .Some(e) {
+        if j.exited == 0 { j.exited = now }
+        if j.eof || now - j.exited > LINGER_NS {
+            j.clean = j.eof
+            j.status = match e {
+                .Code(0) => if j.eof { "exit 0" } else { "exit 0 (a background process kept the output open)" },
+                .Code(n) => "exit status $n",
+                .Signal(9) => "signal: killed",
+                .Signal(n) => "signal: $n",
+                .Unknown => "unknown exit",
+            }
+            return
+        }
+    }
+    if now >= j.deadline { j.status = "timed out after 2 minutes" }
+}
+
+/// Releases the process. A command that still runs is killed with all its children.
+priv fn close_job(move j: Job) needs { std.sys.Process } {
+    let Job { child, clean, exited, status, .. } = move j
+    if clean {
+        let _ = try std.sys.IoChild.close_exit(move child)
+    } else if exited > 0 && status.len() > 0 {
+        match std.sys.IoChild.detach(move child) {
+            .Ok(_) => {},
+            .Err(e) => {
+                let std.sys.IoDetachError { child: kept, .. } = move e
+                std.sys.IoChild.abort(move kept)
+            },
+        }
+    } else {
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+/// The text that the model gets for this command.
+fn Job.report(j: Job, mut logs: str, temp: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let failed = j.status != "exit 0"
+    let note = if failed && j.isolated && !j.status.starts_with("timed out") { " (read-only sandbox, no network)" } else { "" }
+    "${j.status}$note\n${j.output.preview(mut logs, temp)}"
+}

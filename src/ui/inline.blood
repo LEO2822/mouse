@@ -1,0 +1,148 @@
+namespace ui
+
+/// Styles one line of Markdown. With `partial`, the last span may still be arriving,
+/// so it is styled without waiting for its end.
+fn rich(s: str, partial: bool) -> str { spans(s, partial, 0) }
+
+/// The next marker at or after `from`: `***`, `**`, `*`, `__`, `~~`, a backtick, `[` or `![`.
+priv fn next_marker(s: str, from: u64) -> Option<(u64, u64)> {
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '*' {
+            let end = i + 1
+            while end < s.len() && end < i + 3 && s.byte(end) == '*' { end += 1 }
+            return .Some((i, end))
+        }
+        if b == '`' || b == '[' { return .Some((i, i + 1)) }
+        if i + 1 < s.len() {
+            let c = s.byte(i + 1)
+            if (b == '_' && c == '_') || (b == '~' && c == '~') || (b == '!' && c == '[') { return .Some((i, i + 2)) }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Splits `url)rest`. Brackets inside the address must be balanced.
+priv fn destination(s: str) -> Option<(str, str)> {
+    let depth: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '(' { depth += 1 }
+        if b == ')' {
+            if depth == 0 { return .Some((s[0..i].clone(), s[i + 1..].clone())) }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+/// Only web addresses with a host become links.
+priv fn is_web_link(url: str) -> bool {
+    for start in ["https://", "http://"] {
+        if !url.starts_with(start) { continue }
+        let end = url.skip_bytes(start.len(), |b| b != '/' && b != '?' && b != '#')
+        let host = url[start.len()..end].clone()
+        return host.len() > 0 && host.skip_bytes(0, |b| std.text.is_ascii_alnum(b) || b == '.' || b == '-' || b == ':' || b == '[' || b == ']' || b > 127) == host.len()
+    }
+    false
+}
+
+priv fn spans(source: str, partial: bool, depth: u64) -> str {
+    let out = ""
+    let s = source.clone()
+    while s.len() > 0 {
+        let found = next_marker(s, 0)
+        if found is .None {
+            if partial && (s.ends_with("~") || s.ends_with("_")) { s = s[0..s.len() - 1].clone() }
+            out.push(s)
+            break
+        }
+        let (from, to) = found ?? (0, 0)
+        out.push(s[0..from])
+        let marker = s[from..to].clone()
+        s = s[to..].clone()
+        if marker == "[" || marker == "![" {
+            let end = s.find("]") ?? s.len()
+            let label = s[0..end].clone()
+            let rest = if end < s.len() { s[end + 1..].clone() } else { "" }
+            if partial && rest.len() == 0 {
+                out.push(LINK.render(label))
+                break
+            }
+            if rest.starts_with("(") {
+                let target = destination(rest[1..].clone())
+                if target is .Some((url, tail)) {
+                    if is_web_link(url) {
+                        out.push("\u{1b}]8;;$url\u{7}${LINK.render(label)}$LINK_END")
+                        s = tail.clone()
+                        continue
+                    }
+                } else if partial {
+                    out.push(LINK.render(label))
+                    break
+                }
+            }
+            out.push(marker)
+            continue
+        }
+        if marker == "*" && s.starts_with(" ") {
+            out.push(marker)
+            continue
+        }
+        let end = s.find(marker) ?? s.len()
+        let closed = s[end..].starts_with(marker)
+        if !closed && !partial {
+            out.push(marker)
+            continue
+        }
+        let body = s[0..end].clone()
+        if !closed && marker.len() > 1 {
+            let last = marker.byte(0)
+            body = body[0..body.rskip_bytes(body.len(), |b| b == last)].clone()
+        }
+        s = if closed { s[end + marker.len()..].clone() } else { "" }
+        if marker == "`" {
+            out.push(CODE.render(body))
+            continue
+        }
+        if depth < 3 { body = spans(body, partial && !closed, depth + 1) }
+        out.push(match marker {
+            "***" => BOLD.render(ITALIC.render(body)),
+            "~~" => STRIKE.render(body),
+            "*" => ITALIC.render(body),
+            _ => BOLD.render(body),
+        })
+    }
+    out
+}
+
+/// True for the start of a numbered item, such as "12. ".
+priv fn is_number_marker(s: str) -> bool {
+    let digits = s.skip_bytes(0, |b| std.text.is_ascii_digit(b))
+    if digits == 0 || digits > 9 || digits == s.len() { return false }
+    let b = s.byte(digits)
+    (b == '.' || b == ')') && s[digits + 1..].trim().len() == 0
+}
+
+/// Styles a heading, list item, quote or plain line.
+priv fn paragraph(s: str, partial: bool) -> str {
+    let text = drop_spaces(s)
+    let indent = s[0..s.len() - text.len()].clone()
+    if partial && ((text == "-" || text == "--" || text == "*" || text == "+" || text == ">") || is_number_marker(text)) { return "" }
+    let hashes = text.skip_bytes(0, |b| b == '#')
+    if hashes > 0 {
+        let rest = text[hashes..].clone()
+        if rest.len() == 0 && partial { return "" }
+        if rest.starts_with(" ") { return "$indent${BOLD.render(rich(rest.trim(), partial))}" }
+    }
+    if text.starts_with("- ") || text.starts_with("* ") || text.starts_with("+ ") {
+        let item = text[2..].clone()
+        if item.starts_with("[ ] ") { return "$indent${DIM.render("☐ ")}${rich(item[4..], partial)}" }
+        if item.starts_with("[x] ") || item.starts_with("[X] ") { return "$indent${MINT.render("☑ ")}${rich(item[4..], partial)}" }
+        return "$indent${DIM.render("• ")}${rich(item, partial)}"
+    }
+    if text.starts_with("> ") { return "$indent${DIM.render("│ ")}${rich(text[2..], partial)}" }
+    rich(s, partial)
+}

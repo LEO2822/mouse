@@ -1,0 +1,180 @@
+namespace mouse
+
+const USAGE: str = "Usage of mouse:
+  --version          print the version
+  --run              read one prompt from stdin and print JSON
+  --full-access      allow unsandboxed Bash for this --run invocation
+  --timeout 10m      time limit after reading the --run prompt
+  --max-steps 16     maximum model requests per turn
+  --max-commands 32  maximum Bash commands per turn"
+
+const PROMPT_BYTES: u64 = 1048576
+
+@derive(Eq)
+struct Flags {
+    version: bool = false
+    help: bool = false
+    once: bool = false
+    full: bool = false
+    timeout_ns: u64 = 600_000_000_000
+    steps: u64 = agent.DEFAULT_STEPS
+    commands: u64 = agent.DEFAULT_COMMANDS
+}
+
+/// Reads the command line. The error says which argument is wrong.
+fn parse_flags(args: Vec<str>) -> Flags fails { base.Fault } {
+    let f = Flags {}
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        if !word.starts_with("-") || word == "-" { fail base.message("unexpected argument: $word") }
+        let parts = word[if word.starts_with("--") { 2 } else { 1 }..].clone().splitn("=", 2)
+        let name = parts[0].clone()
+        let value = if parts.len() > 1 { parts[1].clone() } else { "" }
+        match name {
+            "version" | "help" | "h" | "run" | "full-access" => {
+                if parts.len() > 1 && value != "true" && value != "false" { fail base.message("invalid value for --$name: $value") }
+                let on = value != "false"
+                match name {
+                    "version" => { f.version = on },
+                    "run" => { f.once = on },
+                    "full-access" => { f.full = on },
+                    _ => { f.help = on },
+                }
+            },
+            "timeout" | "max-steps" | "max-commands" => {
+                if parts.len() == 1 {
+                    if i == args.len() { fail base.message("--$name needs a value") }
+                    value = args[i].clone()
+                    i += 1
+                }
+                if name == "timeout" {
+                    f.timeout_ns = parse_duration(value) ?? 0
+                    if f.timeout_ns == 0 { fail base.message("invalid value for --timeout: $value") }
+                } else {
+                    let n: Option<u64> = try std.num.parse_u64(value)
+                    let count = n ?? 0
+                    if count == 0 { fail base.message("--max-steps and --max-commands must be positive") }
+                    if name == "max-steps" { f.steps = count } else { f.commands = count }
+                }
+            },
+            _ => fail base.message("unknown flag: $word"),
+        }
+    }
+    if f.full && !f.once { fail base.message("--full-access needs --run") }
+    f
+}
+
+/// Reads a time like "90s", "1.5m" or "1h30m" as nanoseconds. At most 10000 hours.
+fn parse_duration(s: str) -> Option<u64> {
+    let total: f64 = 0.0
+    let i: u64 = 0
+    if s.len() == 0 { return .None }
+    while i < s.len() {
+        let end = s.skip_bytes(i, |b| std.text.is_ascii_digit(b) || b == '.')
+        let stop = s.skip_bytes(end, |b| !std.text.is_ascii_digit(b) && b != '.')
+        let n: Option<f64> = try std.num.parse_f64(s[i..end].clone())
+        let unit = match s[end..stop].clone() {
+            "ns" => 1.0,
+            "us" | "µs" => 1000.0,
+            "ms" => 1000000.0,
+            "s" => 1000000000.0,
+            "m" => 60000000000.0,
+            "h" => 3600000000000.0,
+            _ => return .None,
+        }
+        if n is .Some(count) { total += count * unit } else { return .None }
+        i = stop
+    }
+    if total < 1.0 || total > 36000000000000000.0 { .None } else { .Some(total.to_u64()) }
+}
+
+/// Where this user's settings live.
+fn config_dir(env: base.Env) -> str fails { base.Fault } {
+    let home = env.get("HOME")
+    let folder = match std.os.target() {
+        .MacOs => if home.len() > 0 { "$home/Library/Application Support" } else { "" },
+        .Windows => env.get("APPDATA"),
+        _ => {
+            let config = env.get("XDG_CONFIG_HOME")
+            if config.starts_with("/") { config } else if home.len() > 0 { "$home/.config" } else { "" }
+        },
+    }
+    if folder.len() == 0 { fail base.message("cannot find your home folder") }
+    std.path.join(folder, "mouse")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } { start(std.os.args(), base.Env.load(), "") }
+}
+
+/// Runs Mouse and returns its exit code. `address` replaces the provider's address in the demo.
+pub fn start(args: Vec<str>, env: base.Env, address: str) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let parsed = try parse_flags(args)
+    let f = match parsed {
+        .Ok(good) => good.clone(),
+        .Err(e) => {
+            std.sys.Stdio.eprintln("${e.text()}\n$USAGE")
+            return 2
+        },
+    }
+    if f.help {
+        std.sys.Stdio.eprintln(USAGE)
+        return 0
+    }
+    if f.version {
+        print_line("mouse ${ui.VERSION}")
+        return 0
+    }
+    let done = try open(f, env, address)
+    if done is .Err(e) {
+        std.sys.Stdio.eprintln("mouse: ${e.text()}")
+        return 1
+    }
+    0
+}
+
+priv fn open(f: Flags, env: base.Env, address: str) needs { std.sys.Host, std.tasks.Tasks } fails { base.Fault } {
+    let store = auth.Store.system(config_dir(env)?, env)
+    let dir = working_dir(env)?
+    if !f.once {
+        ui.run(ui.Options { store: store, dir: dir, steps: f.steps, commands: f.commands, address: address.clone() })?
+        return
+    }
+    let prompt = read_prompt()?
+    let p = ui.saved_provider(store)?
+    p.steps = f.steps
+    p.commands = f.commands
+    p.address = address.clone()
+    let r = run_once(p, dir, if f.full { .Full } else { .Auto }, prompt, f.timeout_ns)
+    print_line(r.json())
+    if r.error.len() > 0 { fail base.message(r.error) }
+}
+
+priv fn print_line(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out_or_broken_pipe(std.bytes.of_str("$s\n")) }
+
+/// The current folder under the name that the shell uses for it, so a folder keeps its sessions
+/// when a link leads to it.
+priv fn working_dir(env: base.Env) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Fault } {
+    try {
+        let named = env.get("PWD")
+        if named.starts_with("/") {
+            let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("."))?
+            let there = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(named))
+            if there is .Ok(s) { if s.inode == here.inode && s.dev == here.dev { return named } }
+        }
+        base.run_tool("/bin/pwd", ["-P"], "", base.QUICK_NS)?.out.trim()
+    } catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)), _ => ? }
+}
+
+priv fn read_prompt() -> str needs { std.sys.Stdio } fails { base.Fault } {
+    let data = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in_max(mut data, 65536) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+        if n == 0 || data.len() > PROMPT_BYTES { break }
+    }
+    let text = std.text.from_utf8_lossy(data)
+    if data.len() > PROMPT_BYTES || text.trim().len() == 0 { fail base.message("expected a nonempty prompt up to 1 MiB on stdin") }
+    text
+}

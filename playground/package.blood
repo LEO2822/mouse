@@ -1,0 +1,6 @@
+Package {
+    name: "playground"
+    version: "0.1.0"
+    entry: "playground.main"
+    deps: [Dep { name: "mouse" }]
+}

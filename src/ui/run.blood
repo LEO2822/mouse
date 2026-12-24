@@ -1,0 +1,158 @@
+namespace ui
+
+const BUSY_NS: u64 = 24_000_000
+const IDLE_NS: u64 = 250_000_000
+/// How long an escape byte can wait for the rest of a key.
+const ESCAPE_NS: u64 = 50_000_000
+/// Hides the cursor, marks pastes, and asks for modified keys in both common protocols.
+const ENTER: str = "\u{1b}[?25l\u{1b}[?2004h\u{1b}[>1u\u{1b}[>4;1m"
+const LEAVE: str = "\u{1b}[>4m\u{1b}[<u\u{1b}[?2004l\u{1b}[?25h\r\n"
+
+/// How to start the app.
+pub struct Options {
+    pub store: auth.Store
+    pub dir: str
+    pub steps: u64 = agent.DEFAULT_STEPS
+    pub commands: u64 = agent.DEFAULT_COMMANDS
+    /// Replaces the provider's address. Only the demo sets it.
+    pub address: str = ""
+}
+
+/// Channels between the main loop and the two workers.
+struct Lines {
+    port: agent.Port
+    turns: std.sync.Channel<TurnJob>
+    sides: std.sync.Channel<SideJob>
+    news: std.sync.Channel<News>
+    side_stop: base.Stop
+}
+
+/// Runs the app in the terminal until the user leaves it.
+pub fn run(o: Options) needs { std.sys.Host, std.tasks.Tasks } fails { base.Fault } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { fail base.message("the app needs a terminal, use --run in scripts") }
+    let m = App.open(o.store, o.dir)?
+    m.steps = o.steps
+    m.commands = o.commands
+    m.address = o.address.clone()
+    // On Linux only threads that start later leave these signals to this one.
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup]) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+    let l = Lines { port: agent.Port.new(), turns: std.sync.Channel.unbounded<TurnJob>(), sides: std.sync.Channel.unbounded<SideJob>(), news: std.sync.Channel.unbounded<News>(), side_stop: base.Stop.new() }
+    let done: std.Result<(), base.Fault> = .Ok(())
+    scope {
+        let turns = fork { turn_worker(l.turns, l.port) }
+        let sides = fork { side_worker(l.sides, l.news, l.side_stop) }
+        done = try in_terminal(mut m, l, signals)
+        // Stops whatever still runs, and then the workers themselves.
+        l.port.stop.cancel(m.last_id)
+        l.side_stop.cancel(m.last_id)
+        l.turns.close()
+        l.sides.close()
+        std.tasks.Task.join_ok(move turns)
+        std.tasks.Task.join_ok(move sides)
+    }
+    let _ = try std.sys.Signals.close(move signals)
+    let Lines { port, turns, sides, news, side_stop } = move l
+    agent.Port.release(move port)
+    std.sync.Channel.release(move turns)
+    std.sync.Channel.release(move sides)
+    std.sync.Channel.release(move news)
+    base.Stop.release(move side_stop)
+    done?
+}
+
+/// Prepares the terminal, runs the loop and puts the terminal back.
+priv fn in_terminal(mut m: App, l: Lines, signals: std.sys.SignalWatcher) needs { std.sys.Host } fails { base.Fault } {
+    let fd = std.os.from_raw(0)
+    let mode = try std.sys.Tty.raw_mode(fd)
+    let _ = std.os.into_raw(move fd)
+    match mode {
+        .Err(e) => fail base.io_fault(e),
+        .Ok(before) => {
+            let ran = try screen_loop(mut m, l, signals)
+            let _ = try std.sys.Stdio.write_out(std.bytes.of_str(LEAVE))
+            let fd = std.os.from_raw(0)
+            let _ = try std.sys.Tty.restore(fd, before)
+            let _ = std.os.into_raw(move fd)
+            if ran is .Err(e) { fail base.io_fault(e) }
+        },
+    }
+}
+
+priv fn screen_loop(mut m: App, l: Lines, signals: std.sys.SignalWatcher) needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(ENTER))?
+    let poll = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let ready: Vec<std.sys.PollEvent> = []
+    let keys = std.bytes.Bytes.new()
+    let screen = Screen {}
+    let depth = color_depth(m.store.env)
+    let last_key: u64 = 0
+    loop {
+        m.now = std.sys.Clock.now()
+        resize(mut m)
+        while !m.turn.is_full() {
+            let got = l.port.events.try_recv()
+            if got is .Ok(e) { m.event(e) } else { break }
+        }
+        m.play()
+        loop {
+            let got = l.news.try_recv()
+            if got is .Ok(n) { m.news(n) } else { break }
+        }
+        if !carry_out(mut m, l, mut screen)? { break }
+        let view = m.view()
+        let printed: Vec<str> = []
+        for line in std.mem.take(mut m.printed) { printed.push(fit_colors(line, depth)) }
+        let bytes = screen.draw(printed, fit_colors(view, depth), m.width, m.height)
+        if bytes.len() > 0 { std.sys.Stdio.write_out(std.bytes.of_str(bytes))? }
+
+        let wait = if keys.len() > 0 || m.running() || m.busy > 0 || m.files.id > 0 || m.now < m.interrupt_until { BUSY_NS } else { IDLE_NS }
+        std.sys.Poll.wait(mut poll, mut ready, .Some(wait))?
+        if std.sys.Signals.try_recv(signals)?.is_some() { break }
+        m.now = std.sys.Clock.now()
+        if ready.len() > 0 {
+            if std.sys.Stdio.read_in_max(mut keys, 65536)? == 0 { break }
+            last_key = m.now
+        }
+        for i in read_keys(mut keys, m.now - last_key > ESCAPE_NS) {
+            match i {
+                .Key { name, text } => m.key(name, text),
+                .Paste(text) => m.paste(text),
+            }
+        }
+    }
+    std.sys.Poll.close(mut poll)?
+}
+
+priv fn resize(mut m: App) needs { std.sys.Tty } {
+    let fd = std.os.from_raw(1)
+    let size = try std.sys.Tty.winsize(fd)
+    let _ = std.os.into_raw(move fd)
+    if size is .Ok(s) {
+        let w = s.cols.to_u64()
+        let h = s.rows.to_u64()
+        // Some terminals report zero while they start.
+        if w > 0 && h > 0 && (w != m.width || h != m.height) { m.resize(w, h) }
+    }
+}
+
+/// Does what the app asked for. False means that the user wants to leave.
+priv fn carry_out(mut m: App, l: Lines, mut screen: Screen) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let orders = std.mem.take(mut m.orders)
+    for order in orders {
+        match order {
+            .Turn { job } => { let _ = l.turns.send(job.clone()) },
+            .Side { job } => { let _ = l.sides.send(job.clone()) },
+            .StopTurn { id } => l.port.stop.cancel(id),
+            .StopSide { id } => l.side_stop.cancel(id),
+            .Steer { message } => { let _ = l.port.inbox.send(message.clone()) },
+            .Answer { answer } => { let _ = l.port.answers.send(answer.clone()) },
+            .ClearScreen => {
+                std.sys.Stdio.write_out(std.bytes.of_str("\u{1b}[H\u{1b}[2J"))?
+                screen.lines = []
+            },
+            .Quit => return false,
+        }
+    }
+    true
+}

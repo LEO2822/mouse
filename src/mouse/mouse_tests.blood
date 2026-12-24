@@ -1,0 +1,70 @@
+namespace mouse
+
+priv fn flags(line: str) -> Option<Flags> {
+    let f: Option<Flags> = try parse_flags(line.split_whitespace())
+    f
+}
+
+test "flags accept both spellings and refuse nonsense" {
+    assert flags("") == .Some(Flags {})
+    assert flags("--version") == .Some(Flags { version: true }) && flags("-version=true") == .Some(Flags { version: true })
+    assert flags("--run --full-access --timeout 90s --max-steps=3 --max-commands 5") == .Some(Flags { once: true, full: true, timeout_ns: 90_000_000_000, steps: 3, commands: 5 })
+    for bad in ["--nope", "extra", "--run=maybe", "--timeout", "--timeout 0s", "--timeout 5", "--max-steps 0", "--max-commands -1", "--full-access"] { assert flags(bad).is_none() }
+    for (text, ns) in [("10m", 600_000_000_000u64), ("1h30m", 5_400_000_000_000), ("1.5s", 1_500_000_000), ("20ms", 20_000_000)] { assert parse_duration(text) == .Some(ns) }
+}
+
+const CALL: str = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"touch marker\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":10}}\n\n"
+const DONE: str = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":60,\"completion_tokens\":5}}\n\n"
+
+priv fn script(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n
+    if r.body.contains("slow task") { return demo.Reply { chunks: [demo.Chunk { text: "", wait_ms: 3000 }] } }
+    demo.Reply.text(if r.body.contains("exit 0") { DONE } else { CALL })
+}
+
+/// Runs `prompt` against a scripted provider on this machine.
+priv fn once(root: str, dir: str, full: bool, prompt: str, timeout_ns: u64) -> Report needs { std.sys.Host, std.tasks.Tasks } fails { base.Fault, std.sys.IoError } {
+    let store = auth.test_store(root)?
+    store.env.vars.push(("OPENROUTER_API_KEY", "example"))
+    store.env.vars.push(("PATH", "/usr/bin:/bin"))
+    let p = ui.saved_provider(store)?
+    let listener = web.listen()?
+    p.address = web.address(listener) ?? ""
+    let seen = std.sync.Channel.new<web.Incoming>(16)
+    let closing = base.Stop.new()
+    let r = Report { provider: "", model: "", effort: "" }
+    scope {
+        let server = fork { demo.serve(listener, seen, closing, script) }
+        r = run_once(p, dir, if full { .Full } else { .Auto }, prompt, timeout_ns)
+        closing.cancel(1)
+        std.tasks.Task.join_ok(move server)
+    }
+    std.sync.Channel.release(move seen)
+    base.Stop.release(move closing)
+    std.sys.Net.close_quiet(move listener)
+    r
+}
+
+test "an unattended run reports its work and never waits for a person" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-once")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = std.path.join(t.path(), "settings")
+        let dir = std.path.join(t.path(), "work")
+        base.make_private_dir(root)?
+        base.make_private_dir(dir)?
+        base.write_private(std.path.join(root, "config.json"), "{\"Provider\":\"OpenRouter\",\"Model\":\"test\",\"Mode\":\"full access\",\"Effort\":\"high\"}")?
+        let marker = std.path.join(dir, "marker")
+
+        let held = once(root, dir, false, "task", 10_000_000_000)?
+        assert held.error.contains("approval") && base.read_optional(marker)?.is_none()
+
+        let r = once(root, dir, true, "task", 10_000_000_000)?
+        assert r.error == "" && r.reply == "done" && base.read_optional(marker)?.is_some()
+        assert r.json().starts_with("{\"provider\":\"OpenRouter\",\"model\":\"test\",\"effort\":\"high\",\"reply\":\"done\",\"commands\":1,\"input_tokens\":100,\"output_tokens\":15,\"duration_ms\":")
+        assert base.read_optional(std.path.join(root, "sessions"))?.is_none()
+
+        let slow = once(root, dir, false, "slow task", 50_000_000)?
+        assert slow.error == "context deadline exceeded" && slow.duration_ms < 2000
+    }
+}

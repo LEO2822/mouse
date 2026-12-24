@@ -1,0 +1,65 @@
+namespace agent
+
+const MAX_LOG: u64 = 1048576
+const MAX_OUTPUT: u64 = 32768
+const OUTPUT_HEAD: u64 = 8192
+const OUTPUT_TAIL: u64 = 4096
+const PREVIEW_EDGE: u64 = 1024
+
+/// What a command printed. Past `MAX_LOG` bytes it keeps the start and the newest end.
+struct Output {
+    data: std.bytes.Bytes
+    size: u64 = 0
+}
+
+priv fn new_output() -> Output { Output { data: std.bytes.Bytes.new() } }
+
+fn Output.add(mut o: Output, more: [u8]) {
+    o.size += more.len
+    let keep = std.num.min(more.len, MAX_LOG - o.data.len())
+    o.data.push_bytes(more[..keep])
+    let rest = more.len - keep
+    if rest == 0 { return }
+    // Reuse the end of the full buffer for late diagnostics.
+    let tail = MAX_LOG - OUTPUT_TAIL
+    let count = std.num.min(rest, OUTPUT_TAIL)
+    if count < OUTPUT_TAIL { o.data.copy_within(tail, tail + count, OUTPUT_TAIL - count) }
+    o.data.copy_from_slice(MAX_LOG - count, more, more.len - count, count)
+}
+
+priv fn edges(o: Output, head: u64, tail: u64, note: str) -> str {
+    let start = std.text.from_utf8_lossy(o.data.view_range(0, head))
+    let end = std.text.from_utf8_lossy(o.data.view_range(o.data.len() - tail, o.data.len()))
+    "$start\n[output clipped: ${o.size - head - tail} bytes omitted. $note]\n$end"
+}
+
+fn Output.text(o: Output) -> str {
+    if o.size <= MAX_OUTPUT { return std.text.from_utf8_lossy(o.data) }
+    edges(o, OUTPUT_HEAD, OUTPUT_TAIL, "Narrow the command for details.")
+}
+
+fn Output.denied(o: Output) -> bool {
+    let t = o.text()
+    t.contains("Operation not permitted") || t.contains("Permission denied")
+}
+
+/// The output for the model. Long output goes to a private file in `logs`, which starts empty and is created on first use.
+fn Output.preview(o: Output, mut logs: str, temp: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    if o.size <= MAX_OUTPUT || o.size > MAX_LOG { return o.text() }
+    let saved = try save_log(mut logs, temp, o.data)
+    match saved {
+        .Ok(name) => edges(o, PREVIEW_EDGE, PREVIEW_EDGE, "Full output saved at \"$$MOUSE_LOG_DIR/$name\". Search it with Bash if needed this turn."),
+        .Err(_) => o.text(),
+    }
+}
+
+priv fn save_log(mut logs: str, temp: str, data: [u8]) -> str needs { std.sys.Fs, std.sys.Random } fails { base.Fault } {
+    if logs.len() == 0 {
+        let path = std.path.join(base.real_path(temp)?, "mouse-logs-${base.token()?}")
+        std.sys.Fs.create_dir_mode(path, 448) catch { std.sys.IoError { kind, path } => fail base.io_fault(std.sys.io(kind, path)) }
+        logs = path
+    }
+    let name = "output-${base.token()?}.txt"
+    base.create_private(std.path.join(logs, name), data)?
+    name
+}

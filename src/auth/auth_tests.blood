@@ -1,0 +1,185 @@
+namespace auth
+
+// A stand-in for `security` that keeps secrets in files next to the script.
+const KEY_TOOL: str = "#!/bin/bash
+if [ \"$$1\" = -i ]; then
+  read -r _ _ _ s _ a _ w
+  printf '%s\\n' \"$$w\" > \"$$0.$$s.$$a\"
+elif [ \"$$1\" = store ]; then
+  cat > \"$$0.$$4.$$6\"
+elif [ -f \"$$0.$$3.$$5\" ]; then
+  echo 'a harmless warning' >&2
+  cat \"$$0.$$3.$$5\"
+else
+  echo 'The specified item could not be found in the keychain.' >&2
+  exit 44
+fi
+"
+
+// A stand-in for the browser. It signs in at once and hands the server what it needs to check the request.
+const BROWSER: str = "#!/bin/bash
+url=$$1
+value=
+field() {
+  value=$${url#*[?\\&]$$1=}
+  value=$${value%%\\&*}
+}
+field client_id
+[ \"$$value\" = dynamic_agent_client ] || exit 1
+field redirect_uri
+back=$${value//%3A/:}
+back=$${back//%2F//}
+field state
+state=$$value
+field nonce
+nonce=$$value
+field code_challenge
+visit() { /usr/bin/curl -q -s --noproxy '*' \"$$back?$$1\"; }
+visit 'state=wrong&code=x' > \"$$0.refused\"
+visit \"client_id=issued&state=$$state&code=$$nonce.$$value\" > \"$$0.page\"
+"
+
+// A key made only for this test.
+const MODULUS: str = "89b8aa6839d91280b97c083660cbb853b63ce5a6a78485c793503f114e32489a47aa5a0271d5535573b4964ef612947c16189d53a0d81653d548a81c60b10c1d21d6d825a38ea0fccd0f9c03cf3cd158fae37ba832abfb7e89fe813807a39d1d4efeaddb9802b221a90dd0bb7620b87c553a76e1b1933f04aecf35014d693c4b29a1c37f69c1bcb1387ec56373740a7c2704264f024dccd81eda5b4f57a9c8a371d2ceacdbbd31900bd2a8ccb0395f569faba43b1abd7218d3c8df01e1d7ddda13a5719263a9db87beccb7a2bf27f4efe38dd4e9e88c91ecc2a59931d593f7343ccbf34a77254c149ed67e3a65bbeebd12c33431d39e1563efc70d10897d492f"
+const PRIVATE: str = "2a7623240b61e0108c1fafb0845b8b335426a66fa18a7c6cb200b5d13218d2c5ae7ed94d93a7401042a2550d7754f72ee2e927e896d8c8d98412e8b20725cf2454409757d37bb02b015664b5cff9625a5ad0345a0175810edca0f95a3b10b8ea4666c357c7205da77f25e14b4afa7fa6e5e826ab2342d0d532c8740138cacf69b154299e58db8117063a588489660b3facc1a28ed8c6593de723a5bf6f91f995e3d10ffcde1b7c8ba2b4cbc4b44da775463f64dca995a772262d59f44f8d4ebfc07042a51edc5d27c6c9239cbf5d9da9c6aca306775bea6fac40ad0a65759d11807537ad9f5a418796c1a27790e2ec02da460071e6540360da9aed2872a98af1"
+
+fn test_store(dir: str) -> Store needs { std.sys.Fs, std.sys.Process } fails { base.Fault } {
+    let s = Store { dir: dir.clone(), issuer: "http://127.0.0.1:9", key_tool: std.path.join(dir, "keys"), browser: std.path.join(dir, "browser"), env: base.Env { vars: [("TMPDIR", dir.clone())] } }
+    base.write_private(s.key_tool, KEY_TOOL)?
+    base.write_private(s.browser, BROWSER)?
+    let _ = base.run_tool("/bin/chmod", ["700", s.key_tool.clone(), s.browser.clone()], "", base.QUICK_NS)?
+    s
+}
+
+priv fn hex(s: str) -> Vec<u8> { std.text.from_hex(s) ?? [] }
+
+priv fn account_server(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n
+    if r.path == "/.well-known/jwks.json" {
+        return demo.Reply.text("{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"test\",\"alg\":\"RS256\",\"use\":\"sig\",\"e\":\"AQAB\",\"n\":\"${std.enc.base64_str(hex(MODULUS), .UrlNoPad)}\"}]}")
+    }
+    let refused = demo.Reply { status: 400 }
+    if param(r.body, "client_id") != "issued" || param(r.body, "resource") != RESOURCE { return refused }
+    if param(r.body, "grant_type") == "refresh_token" {
+        if param(r.body, "refresh_token") != "first" { return refused }
+        return demo.Reply.text("{\"access_token\":\"renewed\",\"refresh_token\":\"second\",\"expires_in\":3600}")
+    }
+    let code = param(r.body, "code").split(".")
+    let digest = std.enc.base64_str(std.crypto.sha256(param(r.body, "code_verifier")), .UrlNoPad)
+    if code.len() != 2 || digest != code[1] || !param(r.body, "redirect_uri").ends_with("/auth/callback") { return refused }
+    let host = ""
+    for line in r.head.split("\r\n") {
+        if line.starts_with("Host: ") { host = line[6..].clone() }
+    }
+    let claims = "{\"iss\":\"http://$host\",\"sub\":\"person\",\"aud\":\"issued\",\"exp\":4102444800,\"nonce\":\"${code[0]}\"}"
+    let head = "{\"alg\":\"RS256\",\"kid\":\"test\"}"
+    let token = "${std.enc.base64_str(head, .UrlNoPad)}.${std.enc.base64_str(claims, .UrlNoPad)}"
+    let signature = std.enc.base64_str(power(padded(token, 256), hex(PRIVATE), hex(MODULUS)), .UrlNoPad)
+    demo.Reply.text("{\"access_token\":\"short\",\"refresh_token\":\"first\",\"id_token\":\"$token.$signature\",\"expires_in\":1,\"scope\":\"$SCOPES\"}")
+}
+
+priv fn sign_in_twice(s: Store, stop: base.Stop) -> str needs { base.Work } fails { base.Fault } {
+    s.login(stop, 1)?
+    let first = s.load()?
+    let key = s.token(CHAT, stop, 1)?
+    let saved = s.load()?
+    let refused = base.read_optional("${s.browser}.refused")?.is_some()
+    "$key ${first.refresh} ${saved.refresh} ${saved.subject} ${saved.client} $refused ${s.token(CHAT, stop, 1)?}"
+}
+
+test "sign in, verify the identity and renew the token" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("mouse-auth")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = test_store(t.path())?
+        let listener = web.listen()?
+        s.issuer = web.address(listener) ?? ""
+        let seen = std.sync.Channel.new<web.Incoming>(16)
+        let stop = base.Stop.new()
+        let closing = base.Stop.new()
+        let result = ""
+        scope {
+            let server = fork { demo.serve(listener, seen, closing, account_server) }
+            result = sign_in_twice(s, stop) catch { e => e.text() }
+            closing.cancel(1)
+            std.tasks.Task.join_ok(move server)
+        }
+        std.sync.Channel.release(move seen)
+        base.Stop.release(move stop)
+        base.Stop.release(move closing)
+        std.sys.Net.close_quiet(move listener)
+        assert result == "renewed first second person issued true renewed"
+    }
+}
+
+test "the signature check refuses changed messages" {
+    let message = "a signed message"
+    let good = power(padded(message, 256), hex(PRIVATE), hex(MODULUS))
+    let e = [1u8, 0u8, 1u8]
+    assert rs256(message, good, hex(MODULUS), e)
+    assert !rs256("another message", good, hex(MODULUS), e)
+    good[100] = good[100] ^ 1u8
+    assert !rs256(message, good, hex(MODULUS), e)
+    assert !rs256(message, [], hex(MODULUS), e)
+}
+
+priv fn answer(query: str, state: str, known: str) -> str { callback(query, state, known) ?? "refused" }
+
+test "the callback must match this sign-in" {
+    assert answer("state=bound&code=one-time", "bound", "") == "refused"
+    assert answer("state=bound&code=one-time", "bound", "known") == "known"
+    assert answer("state=bound&code=one-time&client_id=issued", "bound", "") == "issued"
+    assert answer("state=bound&code=one-time", "wrong", "known") == "refused"
+    assert answer("state=bound&code=one-time&client_id=issued", "bound", "known") == "refused"
+    assert answer("state=bound&code=one-time&error=access_denied", "bound", "known") == "refused"
+}
+
+priv fn locked_out(s: Store) -> bool needs { std.sys.Fs } {
+    let got = try s.lock()
+    match move got {
+        .Ok(fd) => {
+            std.sys.Fs.close_quiet(move fd)
+            false
+        },
+        .Err(_) => true,
+    }
+}
+
+test "only one session can hold the account lock" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-lock")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = Store.system(t.path(), base.Env { vars: [] })
+        let first = s.lock()?
+        let refused = locked_out(s)
+        std.sys.Fs.close_quiet(move first)
+        assert refused && !locked_out(s)
+    }
+}
+
+test "keys and tokens are stored without readable secrets" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-store")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = test_store(t.path())?
+        let none = try read_key(s.key_tool, ROUTER)
+        assert none is .Err(.Login)
+        s.save_key("example")?
+        assert read_key(s.key_tool, ROUTER)? == "example"
+        assert (try s.save_key("two words")).is_err()
+        assert s.router_key()? == "example"
+        let named = s.clone()
+        named.env.vars.push(("OPENROUTER_API_KEY", " override "))
+        assert named.router_key()? == "override"
+        let token = Session { refresh: "long-secret", access: std.text.repeat("z", 8192), expires: std.time.Timestamp { ns: 1_700_000_000_123_000_000 } }
+        s.save(token)?
+        let back = s.load()?
+        assert back.refresh == "long-secret" && back.access.len() == 8192 && back.expires.ns == token.expires.ns
+        let path = std.path.join(s.dir, "account.enc")
+        let data = std.sys.Fs.read(path)?
+        assert std.bytes.find(data, 0, data.len(), "long-secret") == data.len()
+        data[0] = data[0] ^ 1u8
+        base.write_private(path, data)?
+        assert (try s.load()) is .Err(.Login)
+    }
+}

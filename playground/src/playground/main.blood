@@ -1,0 +1,102 @@
+namespace playground
+
+/// Starts Mouse with a scripted model on this machine, to try the terminal without an account:
+/// `blood run playground.main`. Prompts such as "markdown", "tool", "burst" and "retry" have their own replies.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let code: u8 = 1
+        let done = try guarded(mut code)
+        if done is .Err(e) { std.sys.Stdio.eprintln("playground: ${base.io_fault(e).text()}") }
+        code
+    }
+}
+
+/// On Linux the server thread would take the signals meant for Mouse if they were not watched before it starts.
+priv fn guarded(mut code: u8) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let done = try session(mut code)
+    std.sys.Signals.close(move signals)?
+    done?
+}
+
+priv fn session(mut code: u8) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = web.listen()?
+    let address = try web.address(listener)
+    let seen = std.sync.Channel.new<web.Incoming>(1)
+    let stop = base.Stop.new()
+    if address is .Ok(url) {
+        let env = base.Env.load()
+        env.vars.retain(|v| v.0 != "OPENROUTER_API_KEY" && v.0 != "HOME" && v.0 != "XDG_CONFIG_HOME")
+        env.vars.push(("OPENROUTER_API_KEY", "example"))
+        // The demo keeps its settings and sessions apart from the real ones.
+        env.vars.push(("HOME", std.path.join(env.temp_dir(), "mouse-playground")))
+        scope {
+            let server = fork { demo.serve(listener, seen, stop, script) }
+            code = mouse.start(std.os.args(), env, url)
+            stop.cancel(1)
+            std.tasks.Task.join_ok(move server)
+        }
+    }
+    std.sync.Channel.release(move seen)
+    base.Stop.release(move stop)
+    std.sys.Net.close_quiet(move listener)
+}
+
+const CATALOG: str = "{\"data\":[{\"id\":\"sample/alpha\",\"supported_parameters\":[\"tools\"],\"context_length\":128000},{\"id\":\"sample/beta\",\"supported_parameters\":[\"tools\"],\"context_length\":256000,\"reasoning\":{\"supported_efforts\":[\"max\",\"xhigh\",\"high\",\"medium\",\"low\"]}}]}"
+const CODE_REPLY: str = "## Code review\n\n- [x] **Run `go test` locally**\n\n```go\nfunc greet() string {\n    return \"hello\" // Message\n}\n```\n\nEffort received by the test server: "
+const BURST: str = "## Quick check\n\nThe **first step** is to run the tests. You can keep typing while the reply appears.\n\n```sh\ngo test ./...\n```\n\n| Task | Command |\n| --- | --- |\n| Tests | `go test ./...` |\n| Build | `go build .` |\n\nRead the [Go docs](https://go.dev/doc/) for more details."
+const MARKDOWN: str = "I can help you work on **Mouse**.\n\n- **Read code** and explain how it works.\n- **Run tests** with `go test ./...`.\n- **Review changes** before you commit.\n\n| Mode | Bash permissions |\n| --- | --- |\n| Restricted | Ask first |\n| Auto | Read-only sandbox |\n| Full access | Run without asking |\n\nType `/mode` to switch."
+const TOOL: str = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"test\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"sleep 2\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":45,\"completion_tokens\":13}}\n\n"
+const END: str = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":25,\"completion_tokens\":400}}\n\n"
+
+/// Splits `s` after every space.
+priv fn words(s: str) -> Vec<demo.Chunk> {
+    let out: Vec<demo.Chunk> = []
+    for w in s.split(" ") { out.push(demo.Chunk { text: event("$w "), wait_ms: 180 }) }
+    out
+}
+
+priv fn event(text: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("data: {\"choices\":[{\"delta\":{\"content\":")
+    base.quote(mut b, text)
+    b.push_str("}}]}\n\n")
+    std.bytes.Bytes.into_str_lossy(move b)
+}
+
+/// Replies like a provider. The last message of the request chooses the script.
+fn script(n: u64, r: web.Incoming) -> demo.Reply {
+    if r.method != "POST" { return demo.Reply.text(CATALOG) }
+    let doc = std.json.Doc.parse(r.body) catch { std.json.Bad { .. } => return demo.Reply { status: 400 } }
+    let root = doc.root()
+    let role = ""
+    let last = ""
+    if root.get("messages") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at(i) is .Some(m) {
+                role = agent.str_at(m, "role")
+                last = agent.str_at(m, "content")
+            }
+        }
+    }
+    let effort = if root.get("reasoning") is .Some(e) { agent.str_at(e, "effort") } else { "" }
+    // One of two requests in a row fails.
+    if last == "retry" && n % 2 == 0 { return demo.Reply { status: 503, head: "Retry-After: 2\r\n" } }
+    if last == "tool" && role == "user" { return demo.Reply { chunks: [demo.Chunk { text: "", wait_ms: 1000 }, demo.Chunk { text: TOOL }] } }
+    let out: Vec<demo.Chunk> = [demo.Chunk { text: "", wait_ms: 1000 }]
+    if root.get("tools").is_none() { out.append_cloned(words("Session summary for the terminal test.")) }
+    else if role == "tool" { out.append_cloned(words("The command returned a result.")) }
+    else if last == "Keep it short" { out.append_cloned(words("I’ll keep it short.")) }
+    else if last == "Run the checks next" { out.append_cloned(words("Starting the queued task.")) }
+    else if last == "retry" { out.append_cloned(words("The provider is available again.")) }
+    else if last.contains("fixture greeting") { out.append_cloned(words("The file contains a sample greeting.")) }
+    else if last == "highlight" { out.push(demo.Chunk { text: event("$CODE_REPLY`$effort`.") }) }
+    else if last == "burst" { out.push(demo.Chunk { text: event(BURST) }) }
+    else if last.contains("markdown") {
+        for c in MARKDOWN.chars() { out.push(demo.Chunk { text: event(std.text.from_scalar(c)), wait_ms: 18 }) }
+    } else {
+        for i in 1u64..66 { out.push(demo.Chunk { text: event("Line ${if i < 10 { "0" } else { "" }}$i. A streamed reply.\n"), wait_ms: 180 }) }
+    }
+    out.push(demo.Chunk { text: END })
+    demo.Reply { chunks: out }
+}

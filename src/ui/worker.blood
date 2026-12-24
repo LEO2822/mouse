@@ -1,0 +1,113 @@
+namespace ui
+
+/// One turn for the turn worker.
+struct TurnJob {
+    id: u64
+    provider: agent.Provider
+    dir: str
+    mode: agent.Mode
+    text: str
+    files: str
+    compact: bool
+    history: Vec<agent.Message>
+}
+
+/// Work that must not block the screen.
+enum SideJob {
+    Connect { id: u64, store: auth.Store, address: str, name: str, key: str, login: bool }
+    Files { id: u64, dir: str }
+    Copy { text: str, reply: bool }
+    Paste
+}
+
+enum News {
+    Catalog { id: u64, name: str, list: Vec<agent.Model>, fault: Option<base.Fault> }
+    Files { id: u64, paths: Vec<str> }
+    Copied { reply: bool, ok: bool }
+    Pasted { text: str }
+}
+
+/// Runs turns until the channel closes.
+fn turn_worker(jobs: std.sync.Channel<TurnJob>, port: agent.Port) needs { base.Work } {
+    loop {
+        let got = try jobs.recv()
+        match got {
+            .Ok(j) => {
+                let o = if j.compact { agent.compact(j.provider, port, j.id, j.history) }
+                    else { agent.run(j.provider, port, j.id, j.dir, j.mode, "${j.text}${j.files}", j.history) }
+                let _ = port.events.send(.Finished { outcome: without_files(o, j) })
+            },
+            .Err(_) => return,
+        }
+    }
+}
+
+/// Keeps attached files out of the saved conversation.
+fn without_files(o: agent.Outcome, j: TurnJob) -> agent.Outcome {
+    let kept = o.clone()
+    if j.files.len() > 0 && kept.turn.messages.len() > 0 {
+        kept.turn.messages[0].text = j.text.clone()
+        kept.turn.context_tokens = 0
+    }
+    kept
+}
+
+/// Does side work until the channel closes.
+fn side_worker(jobs: std.sync.Channel<SideJob>, news: std.sync.Channel<News>, stop: base.Stop) needs { base.Work } {
+    loop {
+        let got = try jobs.recv()
+        match got {
+            .Ok(j) => { let _ = news.send(side_work(j, stop)) },
+            .Err(_) => return,
+        }
+    }
+}
+
+fn side_work(j: SideJob, stop: base.Stop) -> News needs { base.Work } {
+    match j {
+        .Connect { id, store, address, name, key, login } => {
+            let got = try load_models(store, address, name, key, login, stop, id)
+            match got {
+                .Ok(list) => .Catalog { id: id, name: name.clone(), list: list.clone(), fault: .None },
+                .Err(e) => .Catalog { id: id, name: name.clone(), list: [], fault: .Some(e.clone()) },
+            }
+        },
+        .Files { id, dir } => .Files { id: id, paths: project_files(dir) },
+        .Copy { text, reply } => .Copied { reply: reply, ok: copy(text) },
+        .Paste => .Pasted { text: read_clipboard() },
+    }
+}
+
+priv fn load_models(store: auth.Store, address: str, name: str, new_key: str, login: bool, stop: base.Stop, id: u64) -> Vec<agent.Model> needs { base.Work } fails { base.Fault } {
+    if login { store.login(stop, id)? }
+    let key = new_key.clone()
+    if key.len() == 0 {
+        let got = try store.token(name, stop, id)
+        if got is .Err(.Login) && name == auth.CHAT && !login {
+            store.login(stop, id)?
+            got = try store.token(name, stop, id)
+        }
+        key = got?
+    }
+    let p = agent.Provider { name: name.clone(), store: store.clone(), address: address.clone() }
+    let list = p.models(key, stop, id)?
+    // A key is saved only after the provider accepted it.
+    if new_key.len() > 0 { store.save_key(key)? }
+    list
+}
+
+/// The first clipboard tool that works on this system.
+priv fn copy(text: str) -> bool needs { std.sys.Process } {
+    for (tool, args) in [("pbcopy", ""), ("wl-copy", ""), ("xclip", "-selection clipboard"), ("xsel", "-ib")] {
+        if base.feed_tool(tool, args.split_whitespace(), text) { return true }
+    }
+    false
+}
+
+priv fn read_clipboard() -> str needs { std.sys.Process } {
+    for (tool, args) in [("pbpaste", ""), ("wl-paste", "-n"), ("xclip", "-selection clipboard -o"), ("xsel", "-ob")] {
+        let r = try base.run_tool(tool, args.split_whitespace(), "", base.QUICK_NS)
+        if r is .Ok(done) { if done.code == 0 { return done.out.clone() } }
+    }
+    ""
+}

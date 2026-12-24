@@ -1,0 +1,111 @@
+namespace ui
+
+priv fn is_row(s: str) -> bool { s.starts_with("|") && s.count("|") > 1 }
+
+/// The cells of one table line. Escaped bars and bars inside code are text.
+priv fn cells(raw: str) -> Vec<str> {
+    let line = raw.trim()
+    if line.starts_with("|") { line = line[1..].clone() }
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' { i += 1 }
+        else if b == '`' {
+            let end = line.find_byte_in(i + 1, line.len(), '`')
+            if end < line.len() { i = end }
+        } else if b == '|' {
+            out.push(line[start..i].clone().replace("\\|", "|"))
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < line.len() || out.len() == 0 { out.push(line[start..].clone().replace("\\|", "|")) }
+    out
+}
+
+priv fn is_divider(s: str) -> bool {
+    for cell in cells(s) {
+        let dashes = cell.trim().trim_matches(":")
+        if dashes.len() == 0 || dashes.skip_bytes(0, |b| b == '-') != dashes.len() { return false }
+    }
+    true
+}
+
+fn Transcript.flush_table(mut t: Transcript, w: u64) -> Vec<str> {
+    let lines = std.mem.take(mut t.table)
+    if lines.len() < 2 || !is_divider(lines[1]) { return lines }
+    draw_table(lines, w)
+}
+
+/// Keeps the last complete table on screen while a cell grows.
+fn Transcript.hold_row(t: Transcript) -> bool {
+    if t.fence.len() > 0 || !t.partial.starts_with("|") { return false }
+    let row = t.partial.trim()
+    t.table.len() == 0 || !row.ends_with("|") || row == "|" || cells(row).len() != cells(t.table[0]).len()
+}
+
+priv fn draw_table(lines: Vec<str>, w: u64) -> Vec<str> {
+    if lines.len() == 0 { return [] }
+    let n = cells(lines[0]).len()
+    let sizes = Vec.filled(n, 3u64)
+    let rows: Vec<Vec<str>> = []
+    for i in 0..lines.len() {
+        if i == 1 && is_divider(lines[1]) { continue }
+        let row = cells(lines[i])
+        if row.len() > n { return lines.clone() }
+        while row.len() < n { row.push("") }
+        for k in 0..n {
+            row[k] = rich(row[k].trim(), false)
+            sizes[k] = std.num.max(sizes[k], width(row[k]))
+        }
+        rows.push(row)
+    }
+    let out: Vec<str> = []
+    // Each column needs three letters, two spaces and a border.
+    if w < 6 * n + 1 {
+        for i in 0..rows.len() {
+            let text = std.text.join(rows[i], DIM.render(" · "))
+            out.push(if i == 0 { BOLD.render(text) } else { text })
+        }
+        return out
+    }
+    // Keep short columns intact and share the remaining space among wider cells.
+    let budget = w - 1 - 3 * n
+    let ordered = sizes.clone()
+    ordered.sort_u64()
+    for i in 0..n {
+        let share = budget / (n - i)
+        if ordered[i] <= share {
+            budget -= ordered[i]
+            continue
+        }
+        for k in 0..n { sizes[k] = std.num.min(sizes[k], share) }
+        break
+    }
+    let parts: Vec<str> = []
+    for size in sizes { parts.push("─".repeat(size + 2)) }
+    out.push(DIM.render("┌${std.text.join(parts, "┬")}┐"))
+    for i in 0..rows.len() {
+        if i == 1 { out.push(DIM.render("├${std.text.join(parts, "┼")}┤")) }
+        let columns: Vec<Vec<str>> = []
+        let height: u64 = 1
+        for k in 0..n {
+            columns.push(wrap(rows[i][k], sizes[k]))
+            height = std.num.max(height, columns[k].len())
+        }
+        for y in 0..height {
+            let line = DIM.render("│")
+            for k in 0..n {
+                let cell = if y < columns[k].len() { columns[k][y].clone() } else { "" }
+                let gap = std.num.max(sizes[k] + 1, width(cell) + 1) - width(cell)
+                if i == 0 { cell = BOLD.render(cell) }
+                line.push(" $cell${" ".repeat(gap)}${DIM.render("│")}")
+            }
+            out.push(line)
+        }
+    }
+    out.push(DIM.render("└${std.text.join(parts, "┴")}┘"))
+    out
+}

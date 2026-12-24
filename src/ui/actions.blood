@@ -1,0 +1,226 @@
+namespace ui
+
+const HELP: str = "enter send or steer   alt+enter newline   ↑↓ prompt history
+ctrl+t queue   ctrl+g edit last queued prompt
+alt+s stash or browse   tab restore   @ attach file
+esc twice to stop   ctrl+c stop or exit"
+
+/// Loads the models of a provider, after a sign-in or with a new key when needed.
+fn App.connect(mut m: App, name: str, key: str, login: bool) {
+    m.busy = m.fresh_id()
+    m.busy_until = m.now + CONNECT_NS
+    m.selected_provider = name.clone()
+    m.catalog = []
+    m.orders.push(.Side(.Connect { id: m.busy, store: m.store.clone(), address: m.address.clone(), name: name.clone(), key: key.clone(), login: login }))
+}
+
+fn App.model(m: App, id: str) -> Option<agent.Model> {
+    for v in m.catalog {
+        if v.id == id { return .Some(v.clone()) }
+    }
+    .None
+}
+
+fn App.levels(m: App, id: str) -> Vec<str> { if m.model(id) is .Some(v) { v.efforts.clone() } else { [] } }
+
+fn App.open_effort(mut m: App) {
+    let levels = m.levels(m.config.model)
+    if levels.len() == 0 && m.config.effort.len() == 0 {
+        m.popup = Menu {}
+        m.notice = "This model offers no reasoning levels"
+        return
+    }
+    m.popup = effort_menu(levels, m.config.effort)
+}
+
+/// The effort chosen earlier for this model, if the model still offers it.
+fn App.saved_effort(m: App, model: str) -> str {
+    let level = m.config.effort_for(m.selected_provider, model)
+    if m.levels(model).contains(level) { level } else { "" }
+}
+
+fn App.pick_model_effort(mut m: App) {
+    let query = m.prompt.text.clone()
+    let rows = m.popup.filter(query)
+    if m.popup.pos >= rows.len() { return }
+    let row = rows[m.popup.pos].clone()
+    let levels = m.levels(row.id)
+    if levels.len() == 0 { return }
+    m.parent = .Some(ModelChoice { picker: m.popup.clone(), query: query, model: row.clone() })
+    m.popup = effort_menu(levels, m.saved_effort(row.id))
+    m.prompt.set("")
+}
+
+/// Remembers the context limit and keeps only the chosen model in memory.
+fn App.keep_model(mut m: App) {
+    let v = m.model(m.config.model) ?? agent.Model { id: m.config.model.clone(), label: "", efforts: [], context: 0 }
+    m.config.window = v.context
+    m.catalog = [v]
+}
+
+fn App.new_session(mut m: App) needs { base.Work } {
+    m.prompts = Prompts {}
+    let made = try agent.History.fresh(m.store.dir, m.dir, m.config.provider)
+    match made {
+        .Ok(h) => { m.history = h.clone() },
+        .Err(e) => { m.notice = e.text() },
+    }
+}
+
+fn App.select_model(mut m: App, row: Choice, level: str) needs { base.Work } {
+    if m.config.provider != m.selected_provider {
+        m.config.provider = m.selected_provider.clone()
+        m.new_session()
+    }
+    m.config.model = row.id.clone()
+    m.config.set_effort(level)
+    m.keep_model()
+    m.save_config()
+    m.print(note("Using ${m.config.provider}  ·  ${row.label}", m.width, DIM))
+}
+
+fn App.save_config(mut m: App) needs { base.Work } {
+    let saved = try m.config.save(m.store.dir)
+    if saved is .Err(e) { m.notice = e.text() }
+}
+
+/// Uses the chosen row of a menu.
+fn App.choose(mut m: App, title: str, row: Choice) needs { base.Work } {
+    match title {
+        "Choose a provider" => match row.id {
+            "key" => {
+                if m.store.env.get("OPENROUTER_API_KEY").len() > 0 {
+                    m.notice = "Unset OPENROUTER_API_KEY to change the saved key"
+                    m.popup = provider_menu(false)
+                } else { m.masked = true }
+            },
+            "login" => m.connect(auth.CHAT, "", true),
+            _ => m.connect(row.id, "", false),
+        },
+        "Reasoning effort" => {
+            m.config.set_effort(row.id)
+            m.save_config()
+        },
+        "Models" => m.select_model(row, m.saved_effort(row.id)),
+        "Commands" => m.command(row.id),
+        "Permissions" => {
+            if row.id == agent.Mode.Full.text() {
+                m.popup = Menu { title: CONFIRM, items: [choice("no", "Cancel", "Keep current permissions"), choice("yes", "Allow for this session", "Unrestricted Bash")] }
+                return
+            }
+            if m.config.mode.text() == row.id { return }
+            m.config.mode = if row.id == agent.Mode.Auto.text() { .Auto } else { .Restricted }
+            m.save_config()
+        },
+        _ => {
+            if row.id == "yes" {
+                m.config.mode = .Full
+                m.print(note("Full access  ·  Bash can change files outside this folder", m.width, WARN))
+            }
+        },
+    }
+}
+
+fn App.command(mut m: App, id: str) needs { base.Work } {
+    match id {
+        "/quit" => m.orders.push(.Quit),
+        "/provider" => { m.popup = provider_menu(false) },
+        "/model" | "/effort" => {
+            if m.config.provider.len() == 0 { m.popup = provider_menu(true) }
+            else if id == "/model" { m.connect(m.config.provider.clone(), "", false) }
+            else if m.catalog.len() == 0 || m.selected_provider != m.config.provider {
+                m.popup = Menu { title: EFFORTS }
+                m.connect(m.config.provider.clone(), "", false)
+            } else { m.open_effort() }
+        },
+        "/mode" => { m.popup = mode_menu(m.config.mode) },
+        "/compact" => {
+            if m.history.messages().len() == 0 { m.notice = "No history to compact" } else { m.begin(Submission { text: id.clone() }, true) }
+        },
+        "/stash" => m.show_stash(),
+        "/copy" => {
+            if m.history.last_reply.len() == 0 { m.notice = "No reply to copy" } else { m.orders.push(.Side(.Copy { text: m.history.last_reply.clone(), reply: true })) }
+        },
+        "/clear" => m.orders.push(.ClearScreen),
+        "/new" => {
+            m.new_session()
+            m.print(note("New session", m.width, DIM))
+        },
+        "/resume" => m.resume(),
+        "/help" => {
+            m.popup = command_menu()
+            m.print(note(HELP, m.width, DIM))
+        },
+        _ => {},
+    }
+}
+
+fn App.resume(mut m: App) needs { base.Work } {
+    let found = try agent.History.resume(m.store.dir, m.dir, m.config.provider)
+    match found {
+        .Err(e) => { m.notice = e.text() },
+        .Ok(h) => {
+            m.history = h.clone()
+            m.prompts = Prompts {}
+            m.print(note("Resumed session", m.width, DIM))
+            for one in h.messages() {
+                if one.role == "user" {
+                    m.prompts.add(one.text)
+                    m.print("\n${question(one.text, m.width)}\n")
+                }
+                if one.role == "assistant" && one.text.len() > 0 {
+                    let t = Transcript {}
+                    for line in reply_lines(t.feed(one.text, true, inner(m.width)), m.width) { m.printed.push(line.clone()) }
+                }
+            }
+        },
+    }
+}
+
+/// Takes the result of side work.
+fn App.news(mut m: App, n: News) needs { base.Work } {
+    match n {
+        .Files { id, paths } => {
+            if id == m.files.id {
+                m.files.paths = paths.clone()
+                m.files.filter(m.files.query.clone())
+            }
+        },
+        .Copied { reply, ok } => {
+            if !ok { m.notice = "Clipboard unavailable" } else if reply { m.notice = "Copied last reply" }
+        },
+        .Pasted(text) => {
+            if !m.stash.open && m.busy == 0 && !m.asking() { m.edit("", text) }
+        },
+        .Catalog { id, name, list, fault } => {
+            if id != m.busy { return }
+            m.busy = 0
+            if fault is .Some(f) { m.connect_failed(name, f) }
+            else {
+                m.catalog = list.clone()
+                if m.popup.title == EFFORTS {
+                    m.keep_model()
+                    m.open_effort()
+                } else {
+                    m.popup = model_menu(list, m.config.model)
+                    m.popup.caption = name.clone()
+                }
+            }
+        },
+    }
+}
+
+fn App.connect_failed(mut m: App, name: str, f: base.Fault) {
+    let late = m.notice.clone()
+    if m.popup.title == EFFORTS {
+        m.popup = Menu {}
+        m.notice = if f is .Cancelled { late } else { clean(f.text()) }
+    } else if f is .Login && name == auth.ROUTER && m.store.env.get("OPENROUTER_API_KEY").len() == 0 {
+        m.masked = true
+        m.popup = Menu {}
+        m.notice = "Enter a valid OpenRouter key"
+    } else {
+        m.notice = if f is .Cancelled { late } else { clean(f.text()) }
+        m.popup = provider_menu(m.config.provider.len() == 0)
+    }
+}

@@ -1,0 +1,120 @@
+namespace agent
+
+priv fn provider(name: str) -> Provider { Provider { name: name.clone(), model: "test", store: auth.Store.system("/nonexistent", base.Env { vars: [] }) } }
+
+priv fn read_all(chat: bool, data: str) -> Reader fails { base.Fault } {
+    let r = Reader { chat: chat }
+    for line in data.split("\n") { let _ = r.line(line)? }
+    r
+}
+
+test "the first request message is the system prompt, once" {
+    let history: Vec<Message> = [
+        say("user", "Where am I?"),
+        Message { role: "assistant", calls: [Call { id: "id", name: "bash", args: "{\"command\":\"pwd\"}" }] },
+        Message { role: "tool", result_id: "id", text: "/project" },
+    ]
+    let quoted = std.bytes.Bytes.new()
+    base.quote(mut quoted, INSTRUCTIONS)
+    let prompt = std.bytes.Bytes.into_str_lossy(move quoted)
+    for name in [auth.ROUTER, auth.CHAT] {
+        let body = request_body(provider(name), history, false)
+        let valid = (try std.json.Doc.parse(body)).is_ok()
+        assert valid && std.text.count(body, prompt) == 1 && INSTRUCTIONS.len() > 100
+        assert body.contains("Where am I?") && body.contains("/project")
+    }
+    let router = request_body(provider(auth.ROUTER), history, false)
+    assert router.contains("\"messages\":[{\"role\":\"system\",\"content\":")
+    assert router.contains("\"tool_calls\":[{\"type\":\"function\",\"id\":\"id\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}}]")
+    assert router.contains("\"independent_read\"")
+}
+
+test "effort and tools follow the request" {
+    for name in [auth.CHAT, auth.ROUTER] {
+        for level in ["", "low", "xhigh", "none", "ultra"] {
+            for compact in [false, true] {
+                let p = provider(name)
+                p.effort = level.clone()
+                let doc = std.json.Doc.parse(request_body(p, [], compact))?
+                let sent = if doc.root().get("reasoning") is .Some(r) { str_at(r, "effort") } else { "" }
+                assert sent == level && doc.root().get("reasoning").is_some() == (level.len() > 0)
+                assert doc.root().get("tools").is_none() == compact
+            }
+        }
+    }
+}
+
+test "OpenRouter streams join text and tool parts" {
+    let data = ": keepalive\ndata: {\"choices\":[{\"delta\":{\"content\":\"Look\"}}]}\ndata: {\"choices\":[{\"delta\":{\"reasoning_details\":[{\"a\":1}],\"tool_calls\":[{\"index\":0,\"id\":\"id\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\"}}]}}]}\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"pwd\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":22,\"completion_tokens\":4}}\ndata: [DONE]\n"
+    let r = read_all(false, data)?
+    let m = r.reply()?
+    assert m.text == "Look" && r.usage.output == 4 && m.calls.len() == 1 && m.reasoning == "[{\"a\":1}]"
+    assert m.calls[0].args == "{\"command\":\"pwd\"}" && m.calls[0].id == "id"
+    let cut = read_all(false, "data: {\"choices\":[{\"delta\":{\"content\":\"Look\"}}]}")?
+    assert (try cut.reply()).is_err()
+}
+
+test "ChatGPT streams keep the items for the next request" {
+    let data = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\"}}\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":2},\"output\":[{\"type\":\"reasoning\",\"encrypted_content\":\"opaque\"},{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"bash\",\"namespace\":\"local\",\"arguments\":\"{}\"}]}}\n"
+    let r = read_all(true, data)?
+    let m = r.reply()?
+    assert m.text == "Hello" && r.usage.input == 8 && m.calls.len() == 1
+    let body = request_body(provider(auth.CHAT), [m, Message { role: "tool", result_id: "a", text: "ok" }], false)
+    assert (try std.json.Doc.parse(body)).is_ok()
+    for want in ["opaque", "function_call_output", "\"store\":false", "\"stream\":true", "namespace"] { assert body.contains(want) }
+    assert (try read_all(true, "data: {\"type\":\"response.failed\"}")).is_err()
+}
+
+test "only temporary faults are tried again" {
+    let now: i64 = 784_111_777_000_000_000
+    assert retry_delay(.Login, 0, now) == 0
+    assert retry_delay(base.message("unexpected EOF"), 0, now) == 0
+    assert retry_delay(.Temporary { text: "", after: "6" }, 1, now) == 6_000_000_000
+    assert retry_delay(.Temporary { text: "", after: "120" }, 0, now) == 0
+    assert retry_delay(.Temporary { text: "", after: "" }, 1, now) == 2_000_000_000
+    assert retry_delay(.Temporary { text: "", after: "" }, 2, now) == 0
+    assert retry_delay(.Temporary { text: "", after: "Sun, 06 Nov 1994 08:49:47 GMT" }, 0, now) == 10_000_000_000
+}
+
+priv fn catalog(n: u64, r: web.Incoming) -> demo.Reply {
+    let _ = n
+    if !r.head.contains("Authorization: Bearer example") { return demo.Reply { status: 401 } }
+    if r.path == "/chat/models" {
+        return demo.Reply.text("{\"models\":[{\"slug\":\"hidden\"},{\"visibility\":\"list\",\"slug\":\"chat\",\"display_name\":\"Chat\",\"supported_reasoning_levels\":[{\"effort\":\"high\"},{\"effort\":\"low\"},{\"effort\":\"low\"},{\"effort\":\"ultra\"},{\"effort\":\"persistent\"}]}]}")
+    }
+    demo.Reply.text("{\"data\":[{\"id\":\"text-only\"},{\"id\":\"auto\",\"context_length\":5,\"supported_parameters\":[\"tools\"]},{\"id\":\"restricted\",\"supported_parameters\":[\"tools\"],\"reasoning\":{\"supported_efforts\":[\"high\",\"none\",\"ultra\",\"medium\"],\"mandatory\":true}},{\"id\":\"all\",\"supported_parameters\":[\"tools\"],\"reasoning\":{\"supported_efforts\":null}},{\"id\":\"budget\",\"supported_parameters\":[\"tools\",\"reasoning\"],\"reasoning\":{\"supports_max_tokens\":true}}]}")
+}
+
+priv fn list_models(url: str, stop: base.Stop) -> str needs { base.Work } fails { base.Fault } {
+    let out = ""
+    for name in [auth.CHAT, auth.ROUTER] {
+        let p = provider(name)
+        p.address = if name == auth.CHAT { "$url/chat" } else { url.clone() }
+        for m in p.models("example", stop, 1)? { out.push("${m.id}:${std.text.join(m.efforts, ",")} ") }
+        let refused = try p.models("wrong", stop, 1)
+        if !(refused is .Err(.Login)) { out.push("accepted a wrong key") }
+    }
+    out
+}
+
+test "the catalog lists tool models with their effort levels" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = web.listen()?
+        let url = web.address(listener) ?? ""
+        let seen = std.sync.Channel.new<web.Incoming>(16)
+        let stop = base.Stop.new()
+        let closing = base.Stop.new()
+        let result = ""
+        scope {
+            let t = fork { demo.serve(listener, seen, closing, catalog) }
+            result = list_models(url, stop) catch { e => e.text() }
+            closing.cancel(1)
+            std.tasks.Task.join_ok(move t)
+        }
+        std.sync.Channel.release(move seen)
+        base.Stop.release(move stop)
+        base.Stop.release(move closing)
+        std.sys.Net.close_quiet(move listener)
+        assert result == "chat:low,high,ultra,persistent auto: restricted:medium,high,ultra all:none,minimal,low,medium,high,xhigh,max budget: "
+    }
+}

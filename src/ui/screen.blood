@@ -1,0 +1,36 @@
+namespace ui
+
+/// The part of the terminal that the app redraws. Finished lines stay above it in the scrollback.
+struct Screen {
+    lines: Vec<str> = []
+    width: u64 = 0
+}
+
+/// The bytes that print `printed` above the app and show `view`. Only changed lines are sent.
+/// The cursor always stays on the last line.
+fn Screen.draw(mut s: Screen, printed: Vec<str>, view: str, w: u64, h: u64) -> str {
+    let lines = view.split("\n")
+    if lines.len() > h { lines = lines.slice(lines.len() - h, lines.len()) }
+    let resized = s.width != w && s.lines.len() > 0
+    if printed.len() == 0 && !resized && lines == s.lines { return "" }
+    let up: u64 = 0
+    // A narrower terminal wraps the lines that are already there.
+    for line in s.lines { up += if resized { std.num.max((width(line) + w - 1) / w, 1) } else { 1 } }
+    up = std.num.min(std.num.max(up, 1) - 1, h - 1)
+    let out = "\u{1b}[?2026h\r"
+    if up > 0 { out.push("\u{1b}[${up}A") }
+    if resized { out.push("\u{1b}[J") }
+    for line in printed { out.push("$line\u{1b}[K\r\n") }
+    let all = printed.len() > 0 || resized
+    let clear = all || lines.len() < s.lines.len()
+    for i in 0..lines.len() {
+        let last = i + 1 == lines.len()
+        if all || i >= s.lines.len() || lines[i] != s.lines[i] || (last && clear) { out.push("${lines[i]}\u{1b}[K") }
+        if !last { out.push("\r\n") }
+    }
+    if clear { out.push("\u{1b}[J") }
+    out.push("\u{1b}[?2026l")
+    s.lines = lines
+    s.width = w
+    out
+}
