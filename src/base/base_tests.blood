@@ -1,0 +1,38 @@
+namespace base
+
+test "stopping an old turn leaves the next one running" {
+    let s = Stop.new()
+    s.cancel(2)
+    s.cancel(1)
+    let two = s.hit(2)
+    let three = s.hit(3)
+    Stop.release(move s)
+    assert two && !three
+}
+
+test "private files keep their permissions and are replaced whole" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mouse-base")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.join("a/b")?
+        make_private_dir(dir)?
+        make_private_dir(dir)?
+        let path = std.path.join(dir, "config.json")
+        write_private(path, "one")?
+        write_private(path, "two")?
+        let text = std.sys.Fs.read_text(path)?
+        let mode = std.sys.Fs.stat(path)?.mode & 511
+        let dir_mode = std.sys.Fs.stat(dir)?.mode & 511
+        let again = (try create_private(path, "three")).is_err()
+        let missing = read_optional(std.path.join(dir, "none"))?.is_none()
+        assert text == "two" && mode == 384 && dir_mode == 448
+        assert again && missing
+    }
+}
+
+test "random names are long and differ" {
+    provide { std.sys.Host } {
+        let a = token()?
+        assert a.len() == 26 && a != token()?
+    }
+}

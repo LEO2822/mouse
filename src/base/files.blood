@@ -1,0 +1,73 @@
+namespace base
+
+const PRIVATE_DIR: u32 = 448
+const PRIVATE_FILE: u32 = 384
+
+/// Random letters and digits for names and one-time values. 26 characters hold 128 bits.
+pub fn token() -> str needs { std.sys.Random } fails { Fault } {
+    let raw = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => fail message("no random data") }
+    std.enc.base32_str(raw, .StandardNoPad)
+}
+
+/// Creates `path` and every missing folder above it, readable only by this user.
+pub fn make_private_dir(path: str) needs { std.sys.Fs } fails { Fault } {
+    try {
+        if std.sys.Fs.exists(path)? { return }
+        let up = std.path.parent(path) ?? ""
+        if up.len() > 0 && up != path { make_private_dir(up)? }
+        std.sys.Fs.create_dir_mode(path, PRIVATE_DIR)?
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => {},
+        std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)),
+        _ => ?,
+    }
+}
+
+/// Replaces `path` in one step, so a crash leaves the old file or the new one.
+pub fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Fault } {
+    try {
+        let f = std.sys.AtomicFile.create(path, PRIVATE_FILE)?
+        let wrote = try f.write_all(bytes)
+        if wrote is .Err(e) {
+            std.sys.AtomicFile.abort(move f)
+            fail io_fault(e)
+        }
+        std.sys.AtomicFile.commit(move f)?
+    } catch {
+        std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)),
+        _ => ?,
+    }
+}
+
+/// Creates a new private file. An existing name is an error.
+pub fn create_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Fault } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, PRIVATE_FILE)?
+        let wrote = try std.sys.Fs.write_all(fd, bytes)
+        std.sys.Fs.close_quiet(move fd)
+        if wrote is .Err(e) {
+            let _ = try std.sys.Fs.remove(path)
+            fail io_fault(e)
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)),
+        _ => ?,
+    }
+}
+
+/// The whole file, or `None` when it does not exist.
+pub fn read_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Fault } {
+    try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)),
+    }
+}
+
+pub fn temp_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+}
+
+/// Appends `s` to `out` as a quoted JSON string.
+pub fn quote(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}

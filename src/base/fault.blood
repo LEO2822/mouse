@@ -1,0 +1,55 @@
+namespace base
+
+/// Why an operation stopped. `Login` and `Cancelled` steer the app, the rest is shown as text.
+@derive(Eq)
+pub enum Fault {
+    Login
+    Cancelled
+    TimedOut
+    Temporary { text: str, after: str }
+    Message { text: str }
+}
+
+pub fn Fault.text(f: Fault) -> str {
+    match f {
+        .Login => "connect your account with /provider",
+        .Cancelled => "context canceled",
+        .TimedOut => "context deadline exceeded",
+        .Temporary { text, .. } => text.clone(),
+        .Message(text) => text.clone(),
+    }
+}
+
+pub fn message(text: str) -> Fault { .Message(text.clone()) }
+
+pub fn io_fault(e: std.sys.IoError) -> Fault {
+    let why = match e.kind {
+        .NotFound => "no such file or directory",
+        .Denied => "permission denied",
+        .Exists => "file exists",
+        .NotDir => "not a directory",
+        .IsDir => "is a directory",
+        .TimedOut => "timed out",
+        _ => "input or output error",
+    }
+    .Message("${e.path}: $why")
+}
+
+/// One flag shared by the screen and its workers. Every id up to the stored one is stopped,
+/// so stopping an old turn can never stop the next one.
+pub struct Stop { priv flag: Shared<Atomic<u64>> }
+
+pub fn Stop.new() -> Stop { Stop { flag: Shared.new_atomic<u64>(0) } }
+
+pub fn Stop.cancel(s: Stop, id: u64) {
+    s.flag.with { a =>
+        if a.load(.SeqCst) < id { a.store(id, .SeqCst) }
+    }
+}
+
+pub fn Stop.hit(s: Stop, id: u64) -> bool { s.flag.with { a => a.load(.SeqCst) >= id } }
+
+pub fn Stop.release(move s: Stop) {
+    let Stop { flag } = move s
+    Shared.release_atomic(move flag)
+}
