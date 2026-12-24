@@ -105,6 +105,33 @@ go build -trimpath -ldflags="-s -w" -o mouse.exe .
 
 </details>
 
+<details>
+<summary>Try the Blood version</summary>
+
+`src` holds a complete rewrite in [Blood](https://blood-lang.org/), a language in early development. The releases above still use Go.
+Both versions read the same settings, sessions and drafts.
+
+[Install Blood](https://github.com/anomalyco/blood#get-started), then run
+
+```sh
+blood build mouse.main -o mouse --release
+./mouse
+```
+
+It needs `curl`, and on Linux also `secret-tool` to save keys. To try it with scripted replies and no account, run `blood run playground.main`.
+
+| System | Blood version |
+| --- | --- |
+| macOS 15 or newer on Apple silicon | Works |
+| Linux on ARM64 | Works. Built and tested on Debian 13 |
+| Linux on x64 | Built and tested only in CI. Needs a CPU from 2013 or newer |
+| Mac with Intel, Windows | Not supported. Use the Go version |
+
+Blood's own TLS code has no security audit yet, so Mouse sends requests through the system's `curl`.
+Signature checks and the encrypted account file do use Blood's cryptography.
+
+</details>
+
 1. Choose **OpenRouter** and enter an API key, or select **Continue with ChatGPT** and sign in.
 2. Choose a model. Type to filter the list and press Enter to select it.
 3. Try `Explain how this project handles errors. Read the code without changing it.`

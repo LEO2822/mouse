@@ -163,6 +163,7 @@ Reading the result can take another model call. Normal permissions and command l
 Only the preview and any requested excerpts enter the conversation.
 
 Logs can contain secrets. Mouse writes them to a private temporary directory and removes it when the turn finishes, fails or is cancelled.
+The Blood version also passes requests above 32 KiB to `curl` in a private temporary file and removes it after the reply.
 A crash or forced shutdown can leave files behind. Resuming a session does not restore access to its logs.
 
 ## Unattended runs

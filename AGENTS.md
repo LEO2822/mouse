@@ -34,3 +34,12 @@ go vet ./...
 go test -race ./...
 go build ./...
 ```
+
+For changes in `src` or `playground`, also run these. `blood lint` should show no errors.
+
+```sh
+blood check
+blood lint
+blood test
+blood build mouse.main -o ./mouse --release
+```
