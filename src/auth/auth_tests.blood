@@ -5,6 +5,8 @@ const KEY_TOOL: str = "#!/bin/bash
 if [ \"$$1\" = -i ]; then
   read -r _ _ _ s _ a _ w
   printf '%s\\n' \"$$w\" > \"$$0.$$s.$$a\"
+elif [ \"$$1\" = store ]; then
+  cat > \"$$0.$$4.$$6\"
 elif [ -f \"$$0.$$3.$$5\" ]; then
   echo 'a harmless warning' >&2
   cat \"$$0.$$3.$$5\"
