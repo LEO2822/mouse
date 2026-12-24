@@ -1,0 +1,150 @@
+namespace ui
+
+const PROVIDERS: str = "Choose a provider"
+const MODELS: str = "Models"
+const EFFORTS: str = "Reasoning effort"
+const MODES: str = "Permissions"
+const COMMANDS: str = "Commands"
+const CONFIRM: str = "Allow full access?"
+
+@derive(Eq)
+struct Choice {
+    id: str
+    label: str
+    hint: str = ""
+}
+
+/// A list to pick from. An empty title means that no menu is open.
+struct Menu {
+    title: str = ""
+    caption: str = ""
+    items: Vec<Choice> = []
+    pos: u64 = 0
+}
+
+/// The model list behind an effort menu that was opened from it.
+struct ModelChoice {
+    picker: Menu
+    query: str
+    model: Choice
+}
+
+priv fn choice(id: str, label: str, hint: str) -> Choice { Choice { id: id.clone(), label: label.clone(), hint: hint.clone() } }
+
+fn provider_menu(first: bool) -> Menu {
+    let m = Menu { title: PROVIDERS, items: [choice(auth.ROUTER, "OpenRouter", "Use an API key"), choice(auth.CHAT, "Continue with ChatGPT", "Use your plan")] }
+    if !first {
+        m.items.push(choice("key", "Change API key", "OpenRouter"))
+        m.items.push(choice("login", "Sign in again", "ChatGPT"))
+    }
+    m
+}
+
+fn command_menu() -> Menu {
+    let m = Menu { title: COMMANDS }
+    for (name, hint) in [
+        ("/model", "Choose a model"), ("/effort", "Change reasoning effort"), ("/provider", "Connect or switch accounts"),
+        ("/mode", "Change Bash permissions"), ("/stash", "Restore a saved draft"), ("/copy", "Copy the last reply as Markdown"),
+        ("/clear", "Clear the screen, keep the session"), ("/new", "Start a new session"), ("/resume", "Load the last session here"),
+        ("/compact", "Summarize history with the model"), ("/help", "Keyboard shortcuts"), ("/quit", "Close Mouse"),
+    ] { m.items.push(choice(name, name, hint)) }
+    m
+}
+
+fn effort_menu(levels: Vec<str>, current: str) -> Menu {
+    let m = Menu { title: EFFORTS, items: [choice("", "Default", "Let the model decide")] }
+    for id in levels {
+        let label = if id == "xhigh" { "Extra high" } else {
+            let first = id.decode_char(0).len
+            "${id[0..first].clone().upper()}${id[first..]}"
+        }
+        if id == current { m.pos = m.items.len() }
+        m.items.push(choice(id, label, ""))
+    }
+    m.items[m.pos].hint = "✓ ${m.items[m.pos].hint}"
+    m
+}
+
+fn mode_menu(current: agent.Mode) -> Menu {
+    let m = Menu { title: MODES, items: [
+        choice(agent.Mode.Restricted.text(), "Restricted", "Ask before every command"),
+        choice(agent.Mode.Auto.text(), "Auto", "Read-only on macOS, otherwise ask"),
+        choice(agent.Mode.Full.text(), "Full access", "Run without asking"),
+    ] }
+    for i in 0..m.items.len() {
+        if m.items[i].id == current.text() {
+            m.pos = i
+            m.items[i].label.push(" ✓")
+        }
+    }
+    m
+}
+
+fn model_menu(list: Vec<agent.Model>, current: str) -> Menu {
+    let m = Menu { title: MODELS }
+    for v in list {
+        let hint = if v.context > 0 { "${v.context / 1000}K context" } else { "" }
+        if v.efforts.len() > 0 { hint = "$hint  → effort".trim() }
+        if v.id == current {
+            m.pos = m.items.len()
+            hint.push("  ✓")
+        }
+        m.items.push(choice(v.id, v.label, hint))
+    }
+    m
+}
+
+fn Menu.filter(m: Menu, query: str) -> Vec<Choice> {
+    if query.len() == 0 || query == "/" { return m.items.clone() }
+    let rows: Vec<Choice> = []
+    let want = query.lower()
+    for row in m.items {
+        if m.title == COMMANDS && row.id == query { return [row.clone()] }
+        if "${row.label} ${row.id}".lower().contains(want) { rows.push(row.clone()) }
+    }
+    rows
+}
+
+/// The next position in a list of `count`, which wraps around.
+priv fn step(pos: u64, count: u64, back: bool) -> u64 {
+    if count == 0 { pos } else if back { (pos + count - 1) % count } else { (pos + 1) % count }
+}
+
+/// The first of `shown` rows that keeps `pos` near the middle.
+priv fn first_row(pos: u64, count: u64, shown: u64) -> u64 { std.num.min(std.num.max(pos, shown / 2) - shown / 2, count - shown) }
+
+fn Menu.render(m: Menu, query: str, w: u64, h: u64, parent: str) -> str {
+    let rows = m.filter(query)
+    let available = std.num.min(std.num.min(8, m.items.len()), std.num.max(h, 11) - 10)
+    let n = std.num.min(available, rows.len())
+    let start = first_row(m.pos, rows.len(), n)
+    let size: u64 = 0
+    for o in m.items { size = std.num.max(size, o.label.str_width()) }
+    size = std.num.min(size, std.num.max(w, 14) - 6)
+    if w >= 36 { size = std.num.min(size, w - 20) }
+    let line = std.num.max(w, 2) - 1
+    let rule = RULE.render("─".repeat(line))
+    let title = m.title.clone()
+    if parent.len() > 0 { title.push(" · $parent") }
+    if m.title == MODELS {
+        if m.caption.len() > 0 { title.push(" · ${m.caption}") }
+        title.push("   ${std.num.min(rows.len(), m.pos + 1)}/${rows.len()}")
+    }
+    let lines: Vec<str> = [rule.clone(), DIM.render(clip(title, line))]
+    if h >= 15 { lines.push("") }
+    if rows.len() == 0 { lines.push("  No matches") }
+    for i in start..start + n {
+        let label = clip(rows[i].label, size)
+        let hint = ""
+        if rows[i].hint.len() > 0 && size + 8 < w { hint = "${" ".repeat(size - label.str_width() + 2)}${clip(rows[i].hint, w - size - 6)}" }
+        lines.push(if i == m.pos { "${ACCENT.render("› ")}${BOLD.render(label)}$hint" } else { DIM.render("  $label$hint") })
+    }
+    for _ in std.num.max(n, 1)..std.num.max(available, 1) { lines.push("") }
+    let keys = "↑↓ navigate    enter use    esc close"
+    if m.title == MODELS { keys = "type to filter    $keys" }
+    else if parent.len() > 0 { keys = "↑↓ move   ← back   enter use   esc back" }
+    if keys.str_width() >= w { keys = "↑↓ move  ↵ use  esc back" }
+    lines.push(rule)
+    lines.push(DIM.render(clip(keys, line)))
+    std.text.join(lines, "\n")
+}

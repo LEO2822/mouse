@@ -1,0 +1,317 @@
+namespace ui
+
+const PROMPT_CHARS: u64 = 32768
+const SECRET_CHARS: u64 = 1024
+const EDITOR_ROWS: u64 = 6
+
+/// A small text editor. Positions are byte offsets at the start of a visible character.
+struct Editor {
+    text: str = ""
+    at: u64 = 0
+    /// The other end of the selection.
+    anchor: Option<u64> = .None
+    limit: u64 = PROMPT_CHARS
+    /// Columns for text, without the margin.
+    width: u64 = 77
+    /// The first visible row.
+    top: u64 = 0
+    /// The column that up and down try to keep.
+    goal: Option<u64> = .None
+}
+
+/// One row on screen: a byte range of the text.
+@derive(Eq)
+struct Row { from: u64, to: u64 }
+
+fn Editor.set(mut e: Editor, text: str) {
+    e.text = text.clone()
+    e.go(text.len())
+    e.top = 0
+}
+
+fn Editor.go(mut e: Editor, at: u64) {
+    e.at = at
+    e.anchor = .None
+    e.goal = .None
+}
+
+/// Moves the cursor. With `select`, the text between the old and new position is selected.
+fn Editor.move_to(mut e: Editor, at: u64, select: bool) {
+    if select && e.anchor.is_none() { e.anchor = .Some(e.at) }
+    if !select { e.anchor = .None }
+    e.at = at
+    e.goal = .None
+}
+
+fn Editor.selection(e: Editor) -> Option<Row> {
+    if e.anchor is .Some(a) {
+        if a != e.at { return .Some(Row { from: std.num.min(a, e.at), to: std.num.max(a, e.at) }) }
+    }
+    .None
+}
+
+fn Editor.selected_text(e: Editor) -> str {
+    if e.selection() is .Some(r) { e.text[r.from..r.to].clone() } else { "" }
+}
+
+fn Editor.replace_range(mut e: Editor, from: u64, to: u64, with: str) {
+    e.text = "${e.text[0..from]}$with${e.text[to..]}"
+    e.go(from + with.len())
+}
+
+/// Removes the selection. False when there is none.
+fn Editor.drop_selection(mut e: Editor) -> bool {
+    let found = e.selection()
+    e.anchor = .None
+    if found is .Some(r) {
+        e.replace_range(r.from, r.to, "")
+        return true
+    }
+    false
+}
+
+/// Types or pastes `raw`, up to the length limit.
+fn Editor.insert(mut e: Editor, raw: str) {
+    e.drop_selection()
+    let s = clean(raw.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    "))
+    let room = e.limit - std.num.min(e.limit, e.text.char_count())
+    if s.len() > room && s.char_count() > room {
+        let end: u64 = 0
+        for _ in 0..room { end += s.decode_char(end).len }
+        s = s[0..end].clone()
+    }
+    e.replace_range(e.at, e.at, s)
+}
+
+fn Editor.line_start(e: Editor, at: u64) -> u64 { e.text.rskip_bytes(at, |b| b != '\n') }
+
+fn Editor.line_end(e: Editor, at: u64) -> u64 { e.text.find_byte_in(at, e.text.len(), '\n') }
+
+fn Editor.left(e: Editor) -> u64 { if e.at == 0 { 0 } else { e.text.prev_grapheme(e.at) } }
+
+fn Editor.right(e: Editor) -> u64 { if e.at == e.text.len() { e.at } else { e.text.next_grapheme(e.at) } }
+
+fn Editor.is_space(e: Editor, at: u64) -> bool { std.text.is_whitespace(e.text.decode_char(at).c) }
+
+fn Editor.word_left(e: Editor) -> u64 {
+    let i = e.at
+    while i > 0 && e.is_space(e.text.char_start_before(i)) { i = e.text.char_start_before(i) }
+    while i > 0 && !e.is_space(e.text.char_start_before(i)) { i = e.text.char_start_before(i) }
+    i
+}
+
+fn Editor.word_right(e: Editor) -> u64 {
+    let i = e.at
+    while i < e.text.len() && e.is_space(i) { i += e.text.decode_char(i).len }
+    while i < e.text.len() && !e.is_space(i) { i += e.text.decode_char(i).len }
+    i
+}
+
+/// Breaks the text into rows. A row keeps the spaces at its end. A line that fills
+/// its last row gets an empty one, so that the cursor always has a place.
+fn Editor.rows(e: Editor) -> Vec<Row> {
+    let s = e.text.clone()
+    let out: Vec<Row> = []
+    let from: u64 = 0
+    let used: u64 = 0
+    let word: u64 = 0
+    let word_w: u64 = 0
+    let at: u64 = 0
+    loop {
+        if at == s.len() || s.byte(at) == '\n' {
+            out.push(Row { from: from, to: at })
+            if used + word_w >= e.width { out.push(Row { from: at, to: at }) }
+            if at == s.len() { break }
+            at += 1
+            from = at
+            word = at
+            used = 0
+            word_w = 0
+            continue
+        }
+        let next = s.next_grapheme(at)
+        let w = s.str_width_range(at, next)
+        let space = std.text.is_whitespace(s.decode_char(at).c)
+        if used + word_w + w > e.width {
+            if word > from {
+                out.push(Row { from: from, to: word })
+                from = word
+                used = 0
+            }
+            if word_w + w > e.width {
+                out.push(Row { from: from, to: at })
+                from = at
+                word = at
+                word_w = 0
+            }
+        }
+        word_w += w
+        at = next
+        if space {
+            used += word_w
+            word = at
+            word_w = 0
+        }
+    }
+    out
+}
+
+/// The row that holds the cursor. At a soft break the cursor belongs to the next row.
+fn Editor.cursor_row(e: Editor, rows: Vec<Row>) -> u64 {
+    let found: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].from <= e.at { found = i }
+    }
+    found
+}
+
+/// Moves up or down by `by` rows and keeps the column.
+fn Editor.vertical(mut e: Editor, by: i64, select: bool) {
+    let rows = e.rows()
+    let here = e.cursor_row(rows)
+    let goal = e.goal ?? e.text.str_width_range(rows[here].from, e.at)
+    let to = std.num.clamp(here.to_i64() + by, 0, rows.len().to_i64() - 1).to_u64()
+    if to == here { return }
+    let row = rows[to].clone()
+    let at = row.from
+    while at < row.to {
+        let next = e.text.next_grapheme(at)
+        // The end of a soft-wrapped row is the start of the next one.
+        if next == row.to && to + 1 < rows.len() && rows[to + 1].from == row.to { break }
+        if e.text.str_width_range(row.from, next) > goal { break }
+        at = next
+    }
+    e.move_to(at, select)
+    e.goal = .Some(goal)
+}
+
+/// Handles an editing key. False when the key has no meaning here.
+fn Editor.key(mut e: Editor, name: str) -> bool {
+    let end = e.text.len()
+    match name {
+        "left" | "ctrl+b" => e.move_to(e.left(), false),
+        "right" | "ctrl+f" => e.move_to(e.right(), false),
+        "alt+left" | "ctrl+left" | "alt+b" => e.move_to(e.word_left(), false),
+        "alt+right" | "ctrl+right" | "alt+f" => e.move_to(e.word_right(), false),
+        "home" | "ctrl+a" => e.move_to(e.line_start(e.at), false),
+        "end" | "ctrl+e" => e.move_to(e.line_end(e.at), false),
+        "alt+<" | "ctrl+home" => e.move_to(0, false),
+        "alt+>" | "ctrl+end" => e.move_to(end, false),
+        "up" | "ctrl+p" => e.vertical(-1, false),
+        "down" | "ctrl+n" => e.vertical(1, false),
+        "pgup" => e.vertical(-6, false),
+        "pgdown" => e.vertical(6, false),
+        "shift+left" => e.move_to(e.left(), true),
+        "shift+right" => e.move_to(e.right(), true),
+        "ctrl+shift+left" | "alt+shift+left" | "alt+shift+b" => e.move_to(e.word_left(), true),
+        "ctrl+shift+right" | "alt+shift+right" | "alt+shift+f" => e.move_to(e.word_right(), true),
+        "shift+up" => e.vertical(-1, true),
+        "shift+down" => e.vertical(1, true),
+        "ctrl+g" => {
+            e.go(end)
+            e.anchor = .Some(0)
+        },
+        "ctrl+t" => e.transpose(),
+        "alt+u" | "alt+l" | "alt+c" => e.change_case(name),
+        "enter" => e.insert("\n"),
+        _ => return e.delete_key(name),
+    }
+    true
+}
+
+fn Editor.delete_key(mut e: Editor, name: str) -> bool {
+    let from = e.at
+    let to = e.at
+    match name {
+        // Combining marks can be corrected without erasing their base letter.
+        "backspace" | "shift+backspace" | "ctrl+h" => { from = e.back_step() },
+        "delete" | "ctrl+d" => { to = e.right() },
+        "alt+backspace" | "ctrl+w" | "ctrl+backspace" => { from = std.num.max(e.word_left(), if e.at == e.line_start(e.at) { e.left() } else { e.line_start(e.at) }) },
+        "alt+delete" | "alt+d" | "ctrl+delete" => { to = std.num.min(e.word_right(), if e.at == e.line_end(e.at) { e.right() } else { e.line_end(e.at) }) },
+        "ctrl+u" => { from = if e.at == e.line_start(e.at) { e.left() } else { e.line_start(e.at) } },
+        "ctrl+k" => { to = if e.at == e.line_end(e.at) { e.right() } else { e.line_end(e.at) } },
+        _ => return false,
+    }
+    if !e.drop_selection() { e.replace_range(from, to, "") }
+    true
+}
+
+/// Where backspace deletes to: one code point, or a whole emoji or flag.
+fn Editor.back_step(e: Editor) -> u64 {
+    if e.at == 0 { return 0 }
+    let one = e.text.char_start_before(e.at)
+    let all = e.text.prev_grapheme(e.at)
+    if e.text.str_width_range(all, e.at) > 1 && e.text.decode_char(all).c > 0x2000 { all } else { one }
+}
+
+fn Editor.transpose(mut e: Editor) {
+    let from = e.line_start(e.at)
+    let at = if e.at == e.line_end(e.at) && e.at > from { e.left() } else { e.at }
+    if at == from { return }
+    let before = e.text.prev_grapheme(at)
+    let after = e.text.next_grapheme(at)
+    e.replace_range(before, after, "${e.text[at..after]}${e.text[before..at]}")
+}
+
+fn Editor.change_case(mut e: Editor, name: str) {
+    let end = e.word_right()
+    let from = e.at
+    while from < end && e.is_space(from) { from += e.text.decode_char(from).len }
+    if from == end { return }
+    let word = e.text[from..end].clone()
+    let first = e.text.decode_char(from).len
+    e.replace_range(from, end, match name {
+        "alt+u" => word.upper(),
+        "alt+l" => word.lower(),
+        _ => "${word[0..first].clone().upper()}${word[first..]}",
+    })
+}
+
+/// Keeps the cursor row visible.
+fn Editor.scroll(mut e: Editor) {
+    let rows = e.rows()
+    let here = e.cursor_row(rows)
+    let shown = std.num.min(rows.len(), EDITOR_ROWS)
+    e.top = std.num.min(e.top, rows.len() - shown)
+    if here < e.top { e.top = here }
+    if here >= e.top + shown { e.top = here + 1 - shown }
+}
+
+fn Editor.height(e: Editor) -> u64 { std.num.min(e.rows().len(), EDITOR_ROWS) }
+
+fn Editor.render(e: Editor) -> str {
+    let rows = e.rows()
+    let here = e.cursor_row(rows)
+    let chosen = e.selection()
+    let lines: Vec<str> = []
+    for i in e.top..std.num.min(rows.len(), e.top + EDITOR_ROWS) {
+        let row = rows[i].clone()
+        let line = DIM.render("│ ")
+        if chosen is .Some(r) {
+            let a = std.num.clamp(r.from, row.from, row.to)
+            let b = std.num.clamp(r.to, row.from, row.to)
+            line.push(e.text[row.from..a])
+            if b > a { line.push(SELECTED.render(e.text[a..b])) }
+            line.push(e.text[b..row.to])
+        } else if i == here {
+            line.push(e.text[row.from..e.at])
+            let end = if e.at < row.to { e.text.next_grapheme(e.at) } else { e.at }
+            line.push(CURSOR.render(if end > e.at { e.text[e.at..end].clone() } else { " " }))
+            line.push(e.text[end..row.to])
+        } else { line.push(e.text[row.from..row.to]) }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Shows a key as dots on one row.
+fn Editor.render_hidden(e: Editor) -> str {
+    let before = e.text[0..e.at].clone().char_count()
+    let after = e.text[e.at..].clone().char_count()
+    let room = std.num.max(e.width, 4) - 1
+    let shown = std.num.min(before, room)
+    let rest = std.num.min(after, room - shown + 1)
+    let line = "${DIM.render("│ ")}${"•".repeat(shown)}${CURSOR.render(if rest > 0 { "•" } else { " " })}"
+    if rest > 1 { line.push("•".repeat(rest - 1)) }
+    line
+}

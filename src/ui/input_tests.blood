@@ -1,0 +1,131 @@
+namespace ui
+
+test "the editor shows one cursor and hides a key" {
+    let e = Editor { width: 57 }
+    e.insert("next\nquestion")
+    assert e.render().contains("question${CURSOR.render(" ")}")
+    let k = Editor {}
+    k.insert("private key")
+    assert !k.render_hidden().contains("private") && k.render_hidden().contains("•••${CURSOR.render(" ")}")
+}
+
+test "the cursor follows its text when the width changes" {
+    let e = Editor {}
+    e.insert("${"hello 世界 ".repeat(16)}end")
+    for w in [20u64, 32, 94, 28] {
+        e.width = w - 3
+        e.scroll()
+        let view = e.render()
+        assert view.count("\u{1b}[7") == 1
+        assert plain(view[0..view.find("\u{1b}[7") ?? 0]).contains("end")
+        for line in view.split("\n") { assert width(line) < w }
+    }
+    e.set("")
+    assert e.render() == "${DIM.render("│ ")}${CURSOR.render(" ")}"
+}
+
+test "editing keys work on whole characters, words and lines" {
+    // The cursor starts at the end of the text.
+    for (text, keys, want) in [
+        ("one two", "ctrl+w", "one "), ("one two", "alt+b ctrl+k", "one "), ("one two", "alt+b ctrl+u", "two"),
+        ("one two", "ctrl+a alt+d", " two"), ("one two", "home delete", "ne two"), ("a👩‍👩‍👧", "backspace", "a"),
+        ("é日本", "left backspace", "é本"), ("a\nb", "up ctrl+e backspace", "\nb"), ("one", "left shift+left shift+left backspace", "e"),
+        ("one two", "ctrl+left ctrl+left ctrl+right backspace", "on two"), ("ab", "ctrl+t", "ba"),
+    ] {
+        let e = Editor {}
+        e.set(text)
+        for k in keys.split(" ") { let _ = e.key(k) }
+        assert e.text == want
+    }
+    let e = Editor { limit: 5 }
+    e.insert("日本語日本語日本")
+    assert e.text == "日本語日本"
+    let lines = Editor {}
+    lines.insert("one\r\ntwo\rthree\u{1b}\u{7}")
+    assert lines.text == "one\ntwo\nthree"
+}
+
+test "arrows move through lines before they recall prompts" {
+    let e = Editor { width: 17 }
+    let h = Prompts {}
+    h.add("older")
+    for text in ["one\ntwo\nthree", "hello 世界 this prompt is long enough to wrap twice"] {
+        e.set(text)
+        assert !h.browse(mut e, true)
+        let _ = e.key("up")
+        assert !h.browse(mut e, false)
+        e.go(0)
+        assert h.browse(mut e, true) && e.text == "older"
+        assert h.browse(mut e, false) && e.text == text
+    }
+    for i in 0u64..150 { h.add("p$i") }
+    assert h.items.len() == MAX_PROMPTS && h.items[0] == "p50"
+}
+
+priv fn read(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    let names: Vec<str> = []
+    for i in read_keys(mut b, false) {
+        names.push(match i {
+            .Key { name, text } => if text.len() > 0 { "$name=$text" } else { name.clone() },
+            .Paste(text) => "paste($text)",
+        })
+    }
+    if b.len() > 0 { names.push("+${b.len()}") }
+    std.text.join(names, " ")
+}
+
+test "terminal bytes become named keys" {
+    for (bytes, want) in [
+        ("aé", "a=a é=é"), ("\r\n\t", "enter ctrl+j tab"), ("\u{3}\u{14}\u{7f}", "ctrl+c ctrl+t backspace"),
+        ("\u{1b}[A\u{1b}[B\u{1b}OC", "up down right"), ("\u{1b}[1;5D\u{1b}[1;2C", "ctrl+left shift+right"), ("\u{1b}[3~\u{1b}[Z", "delete shift+tab"),
+        ("\u{1b}s\u{1b}\r", "alt+s alt+enter"), ("\u{1b}[13;2u\u{1b}[27;2;13~", "shift+enter shift+enter"), ("\u{1b}[116;5u", "ctrl+t"),
+        ("\u{1b}[27u", "esc"), ("\u{1b}[200~one\r\ntwo\u{1b}[201~x", "paste(one\r\ntwo) x=x"), ("\u{1b}", "+1"), ("\u{1b}[200~half", "+10"), ("\u{1b}[1;", "+4"),
+    ] { assert read(bytes) == want }
+    let b = std.bytes.Bytes.new()
+    b.push_byte(27u8)
+    let out = read_keys(mut b, true)
+    assert out.len() == 1 && b.len() == 0
+}
+
+test "commands, models and efforts can be filtered" {
+    let m = command_menu()
+    let rows = m.filter("/pro")
+    assert rows.len() == 1 && rows[0].id == "/provider"
+    assert m.items[step(0, m.items.len(), true)].id == "/quit"
+    let models = model_menu([agent.Model { id: "fast", label: "Fast", efforts: [], context: 128000 }], "fast")
+    assert models.render("fa", 80, 25, "").contains("128K") && models.render("none", 40, 10, "").contains("No matches")
+    let e = effort_menu(["high", "ultra", "persistent"], "persistent")
+    assert e.items.len() == 4 && e.items[2].label == "Ultra" && e.items[3].label == "Persistent" && e.pos == 3
+}
+
+test "a menu keeps its size while the user filters" {
+    for w in [28u64, 40, 80, 178] {
+        let m = command_menu()
+        let page = m.render("/", w, 22, "")
+        for q in ["/mode", "/provider", "/missing"] {
+            let view = m.render(q, w, 22, "")
+            assert view.count("\n") == page.count("\n") && widest(view) < w
+        }
+    }
+    let modes: Vec<agent.Mode> = [.Auto, .Restricted, .Full]
+    for mode in modes {
+        let m = mode_menu(mode)
+        assert m.items[m.pos].id == mode.text() && m.render("", 40, 18, "").count("✓") == 1
+    }
+    let lines = note("This message should wrap on a small terminal", 22, DIM).split("\n")
+    assert lines.len() > 2
+    for line in lines.slice(1, lines.len()) { assert plain(line).starts_with("  ") && width(line) < 22 }
+}
+
+test "the screen sends only the lines that changed" {
+    let s = Screen {}
+    let first = s.draw(["done"], "same\nold", 20, 10)
+    assert first.contains("done") && first.contains("same") && first.contains("old")
+    assert s.draw([], "same\nold", 20, 10) == ""
+    let next = s.draw([], "same\nnew", 20, 10)
+    assert !next.contains("same") && next.contains("new")
+    assert s.draw([], "same", 20, 10).contains("\u{1b}[J")
+    assert !s.draw([], "top\nmiddle\nlast", 20, 2).contains("top")
+}
