@@ -1,0 +1,258 @@
+namespace ui
+
+/// One text style, held as the escape sequence that starts it.
+pub struct Style { on: str }
+
+const RESET: str = "\u{1b}[m"
+const BOLD: Style = Style { on: "\u{1b}[1m" }
+const ITALIC: Style = Style { on: "\u{1b}[3m" }
+const STRIKE: Style = Style { on: "\u{1b}[9m" }
+const DIM: Style = Style { on: "\u{1b}[38;5;245m" }
+const RULE: Style = Style { on: "\u{1b}[38;5;238m" }
+const ACCENT: Style = Style { on: "\u{1b}[38;2;203;141;255m" }
+const MINT: Style = Style { on: "\u{1b}[38;2;88;201;172m" }
+const WARN: Style = Style { on: "\u{1b}[38;2;231;155;87m" }
+const CODE: Style = Style { on: "\u{1b}[38;2;158;197;219m" }
+const LINK: Style = Style { on: "\u{1b}[4m\u{1b}[38;2;158;197;219m" }
+const CURSOR: Style = Style { on: "\u{1b}[7m\u{1b}[38;2;231;128;201m" }
+const SELECTED: Style = Style { on: "\u{1b}[100m" }
+
+/// `s` in this style. A style that ends inside `s` does not end this one.
+fn Style.render(st: Style, s: str) -> str {
+    let on = st.on
+    let body = if s.contains(RESET) { s.replace(RESET, "$RESET$on") } else { s.clone() }
+    "$on$body$RESET"
+}
+
+@derive(Eq)
+pub enum Depth { Plain, Indexed, Full }
+
+/// The number of colors that this terminal can show.
+fn color_depth(env: base.Env) -> Depth {
+    let term = env.get("TERM")
+    if env.get("NO_COLOR").len() > 0 || term == "dumb" { return .Plain }
+    let color = env.get("COLORTERM")
+    if color == "truecolor" || color == "24bit" { return .Full }
+    for name in ["kitty", "ghostty", "alacritty", "wezterm", "foot"] {
+        if term.contains(name) { return .Full }
+    }
+    .Indexed
+}
+
+/// Rewrites the colors above for a terminal that cannot show them. `clean` keeps other escapes out.
+fn fit_colors(s: str, depth: Depth) -> str {
+    if depth == .Full || !s.contains("\u{1b}[") { return s.clone() }
+    let out = s.clone()
+    for (full, near) in [
+        ("38;2;203;141;255", "38;5;177"), ("38;2;88;201;172", "38;5;79"), ("38;2;231;155;87", "38;5;173"),
+        ("38;2;158;197;219", "38;5;152"), ("38;2;231;128;201", "38;5;176"),
+    ] { out = out.replace(full, near) }
+    if depth == .Plain {
+        for code in ["38;5;177", "38;5;79", "38;5;173", "38;5;152", "38;5;176", "38;5;245", "38;5;238"] {
+            out = out.replace("\u{1b}[${code}m", "")
+        }
+        out = out.replace(SELECTED.on, "\u{1b}[7m")
+    }
+    out
+}
+
+priv fn is_bidi(c: u32) -> bool {
+    c == 0x61c || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+}
+
+/// Removes control characters, so text from a model or a command cannot steer the terminal.
+fn clean(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c == 9 { out.push(" ") }
+        else if c == 10 || !(c < 32 || (c >= 127 && c < 160) || is_bidi(c)) { out.push_char(c) }
+    }
+    out
+}
+
+/// The end of the escape sequence at `at`, or `at` when there is none.
+priv fn escape_end(s: str, at: u64) -> u64 {
+    if at + 1 >= s.len() || s.byte(at) != 27 { return at }
+    let kind = s.byte(at + 1)
+    let i = at + 2
+    if kind == '[' {
+        while i < s.len() && (s.byte(i) < 64 || s.byte(i) > 126) { i += 1 }
+        return std.num.min(i + 1, s.len())
+    }
+    if kind == ']' {
+        while i < s.len() && s.byte(i) != 7 { i += 1 }
+        return std.num.min(i + 1, s.len())
+    }
+    i
+}
+
+/// Columns that `s` takes on screen.
+fn width(s: str) -> u64 {
+    if !s.contains("\u{1b}") { return s.str_width() }
+    let total: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let next = escape_end(s, at)
+        if next > at {
+            at = next
+            continue
+        }
+        let end = s.find_byte_in(at, s.len(), 27u8)
+        total += s.str_width_range(at, std.num.max(end, at + 1))
+        at = std.num.max(end, at + 1)
+    }
+    total
+}
+
+/// Plain text cut to one line of `limit` columns.
+fn clip(text: str, limit: u64) -> str {
+    let s = clean(text).replace("\n", " ")
+    if s.str_width() <= limit { return s }
+    let room = std.num.max(limit, 2) - 1
+    let at: u64 = 0
+    let used: u64 = 0
+    while at < s.len() {
+        let next = s.next_grapheme(at)
+        used += s.str_width_range(at, next)
+        if used > room { break }
+        at = next
+    }
+    "${s[0..at]}…"
+}
+
+/// Breaks styled text into lines of at most `limit` columns, between words where possible.
+/// Each line starts and ends its own styles and links.
+fn wrap(s: str, limit: u64) -> Vec<str> { carry_styles(break_lines(s, std.num.max(limit, 1))) }
+
+struct Breaker {
+    out: str = ""
+    word: str = ""
+    space: str = ""
+    space_w: u64 = 0
+    word_w: u64 = 0
+    line_w: u64 = 0
+}
+
+fn Breaker.add_space(mut b: Breaker) {
+    b.line_w += b.space_w
+    b.out.push(b.space)
+    b.space = ""
+    b.space_w = 0
+}
+
+fn Breaker.add_word(mut b: Breaker) {
+    if b.word.len() == 0 { return }
+    b.add_space()
+    b.line_w += b.word_w
+    b.out.push(b.word)
+    b.word = ""
+    b.word_w = 0
+}
+
+fn Breaker.new_line(mut b: Breaker) {
+    b.out.push("\n")
+    b.line_w = 0
+    b.space = ""
+    b.space_w = 0
+}
+
+/// Keeps the spaces at the end of a line when they fit.
+fn Breaker.end_line(mut b: Breaker, limit: u64) {
+    if b.word_w > 0 { return }
+    if b.line_w + b.space_w <= limit { b.out.push(b.space) }
+    b.line_w = 0
+    b.space = ""
+    b.space_w = 0
+}
+
+priv fn break_lines(s: str, limit: u64) -> str {
+    let b = Breaker {}
+    let at: u64 = 0
+    while at < s.len() {
+        let esc = escape_end(s, at)
+        if esc > at {
+            b.word.push(s[at..esc])
+            at = esc
+            continue
+        }
+        let next = s.next_grapheme(at)
+        let g: view str = s[at..next]
+        let c = s.decode_char(at).c
+        let w = s.str_width_range(at, next)
+        at = next
+        if c == 10 {
+            b.end_line(limit)
+            b.add_word()
+            b.new_line()
+        } else if std.text.is_whitespace(c) && c != 160 {
+            b.add_word()
+            b.space.push(g)
+            b.space_w += w
+        } else if c == '-' && b.line_w + b.space_w + b.word_w < limit {
+            b.add_word()
+            b.add_space()
+            b.out.push(g)
+            b.line_w += 1
+        } else {
+            if b.word_w + w > limit { b.add_word() }
+            b.word.push(g)
+            b.word_w += w
+            if b.line_w + b.word_w + b.space_w > limit { b.new_line() }
+            if b.word_w >= limit { b.add_word() }
+        }
+    }
+    b.end_line(limit)
+    b.add_word()
+    b.out
+}
+
+priv fn carry_styles(s: str) -> Vec<str> {
+    if !s.contains("\u{1b}") { return s.split("\n") }
+    let out: Vec<str> = []
+    let style = ""
+    let link = ""
+    for raw in s.split("\n") {
+        let line = "$link$style"
+        line.push(raw)
+        let at: u64 = 0
+        while at < raw.len() {
+            let end = escape_end(raw, at)
+            if end == at {
+                at = std.num.max(raw.find_byte_in(at, raw.len(), 27u8), at + 1)
+                continue
+            }
+            let code = raw[at..end].clone()
+            if code == RESET { style = "" }
+            else if code == LINK_END { link = "" }
+            else if code.starts_with("\u{1b}]8;;") { link = code }
+            else { style.push(code) }
+            at = end
+        }
+        if style.len() > 0 { line.push(RESET) }
+        if link.len() > 0 { line.push(LINK_END) }
+        out.push(line)
+    }
+    out
+}
+
+const LINK_END: str = "\u{1b}]8;;\u{7}"
+
+/// The columns left for text beside its margin.
+priv fn inner(w: u64) -> u64 { if w > 4 { w - 3 } else { 1 } }
+
+/// Wraps reply lines and indents them.
+fn reply_lines(lines: Vec<str>, w: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    for line in lines {
+        for row in wrap(line, inner(w)) { rows.push(if row.len() > 0 { "  $row" } else { "" }) }
+    }
+    rows
+}
+
+fn note(text: str, w: u64, style: Style) -> str { "\n${std.text.join(reply_lines([style.render(clean(text))], w), "\n")}" }
+
+fn question(text: str, w: u64) -> str {
+    let rows: Vec<str> = []
+    for row in wrap(clean(text), inner(w)) { rows.push("${DIM.render("│ ")}${BOLD.render(row)}") }
+    std.text.join(rows, "\n")
+}

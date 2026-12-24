@@ -1,0 +1,235 @@
+namespace ui
+
+/// `s` without styles and links.
+priv fn plain(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let end = escape_end(s, at)
+        if end == at {
+            end = std.num.max(s.find_byte_in(at, s.len(), 27u8), at + 1)
+            out.push(s[at..end])
+        }
+        at = end
+    }
+    out
+}
+
+priv fn widest(view: str) -> u64 {
+    let w: u64 = 0
+    for line in view.split("\n") { w = std.num.max(w, width(line)) }
+    w
+}
+
+priv fn glue(lines: Vec<str>) -> str { std.text.join(lines, "\n") }
+
+/// Sends `s` one character at a time and returns every preview.
+priv fn typed(mut t: Transcript, s: str, w: u64) -> Vec<str> {
+    let views: Vec<str> = []
+    for c in s.chars() {
+        let _ = t.feed(std.text.from_scalar(c), false, w)
+        views.push(glue(t.preview(w)))
+    }
+    views
+}
+
+test "text wraps between words and keeps its style on every line" {
+    assert glue(wrap(BOLD.render("hello world foo bar"), 8)) == "\u{1b}[1mhello\u{1b}[m\n\u{1b}[1mworld\u{1b}[m\n\u{1b}[1mfoo bar\u{1b}[m"
+    assert glue(wrap("aa  bb-cc   dd eeeeeeeeeeeeee ff", 6)) == "aa
+bb-cc\ndd\neeeeee\neeeeee\nee ff"
+    assert glue(wrap("日本語日本語 abc日本", 7)) == "日本語\n日本語\nabc日本"
+    assert glue(wrap("👩‍👩‍👧 family", 6)) == "👩‍👩‍👧
+family"
+    let link = "\u{1b}]8;;https://x.y\u{7}${LINK.render("one two")}$LINK_END"
+    let rows = wrap(link, 4)
+    assert rows.len() == 2
+    for r in rows { assert r.starts_with("\u{1b}]8;;https://x.y") && r.ends_with(LINK_END) }
+    assert BOLD.render("a ${CODE.render("b")} c") == "\u{1b}[1ma \u{1b}[38;2;158;197;219mb\u{1b}[m\u{1b}[1m c\u{1b}[m"
+    for w in 1u64..40 {
+        for r in wrap(rich("Some **bold text** with `code` and 日本語 in 👍🏽 it", false), w) { assert width(r) <= std.num.max(w, 2) }
+    }
+}
+
+test "unsafe characters are removed and long text is cut" {
+    assert clean("a\u{1b}\u{7}\r\u{202e}b") == "ab"
+    assert clip("hello world", 6) == "hello…"
+    assert clip("日本語", 5) == "日本…"
+    assert clip("a\nb", 5) == "a b"
+    assert width(clip("👩‍👩‍👧👩‍👩‍👧", 3)) <= 3
+}
+
+test "colors follow the terminal" {
+    let s = ACCENT.render(DIM.render("x"))
+    assert fit_colors(s, .Full) == s
+    assert fit_colors(ACCENT.render("x"), .Indexed) == "\u{1b}[38;5;177mx\u{1b}[m"
+    assert fit_colors(ACCENT.render("x"), .Plain) == "x\u{1b}[m"
+    assert color_depth(base.Env { vars: [("COLORTERM", "truecolor")] }) == .Full
+    assert color_depth(base.Env { vars: [("COLORTERM", "truecolor"), ("NO_COLOR", "1")] }) == .Plain
+    assert color_depth(base.Env { vars: [("TERM", "xterm-256color")] }) == .Indexed
+}
+
+test "complete lines leave the preview" {
+    let t = Transcript {}
+    assert glue(t.feed("first\nsec", false, 80)) == "first"
+    assert glue(t.preview(80)) == "sec"
+    let out = t.feed("ond\n| A | B |\n| --- | --- |\n| hi | ok |", true, 80)
+    assert out[0] == "second"
+    assert glue(out).contains("└")
+    assert t.preview(80).len() == 0
+}
+
+test "a very long line is split without losing text" {
+    let t = Transcript {}
+    let line = "日本語".repeat(3000)
+    let rows = t.feed(line, false, 42)
+    assert t.partial.len() <= MAX_PARTIAL
+    rows.append_cloned(t.feed("", true, 42))
+    assert std.text.join(rows, "") == line
+}
+
+test "replies are indented" {
+    for r in reply_lines(["here is some long text for a small screen"], 14) { assert r.starts_with("  ") && r.len() <= 13 }
+    assert question("one\ntwo", 40).count("│") == 2
+    for r in note("This message should wrap on a small terminal", 22, DIM).split("\n") {
+        assert r.len() == 0 || (r.starts_with("  ") && width(r) < 22)
+    }
+}
+
+test "a long styled paragraph keeps its style" {
+    let t = Transcript {}
+    let body = "formatted words ".repeat(60)
+    for part in ["**", body.clone(), "**"] { assert t.feed(part, false, 24).len() == 0 }
+    assert glue(t.preview(24)) == BOLD.render(body)
+    assert glue(t.feed("", true, 90)) == BOLD.render(body)
+}
+
+test "code fences" {
+    let t = Transcript {}
+    assert glue(t.feed("Before\n\n```\nfoo **bar**\n```\n\nAfter", true, 50)) == "Before\n\n  foo **bar**\n\nAfter"
+    for mark in ["~~~", "````", "   ````"] {
+        let t = Transcript {}
+        let rows: Vec<str> = []
+        let source = "${mark}md\n```\n| a | b |\n**literal**\n$mark\n**done**"
+        for c in source.chars() {
+            rows.append_cloned(t.feed(std.text.from_scalar(c), false, 60))
+            let _ = t.preview(60)
+        }
+        rows.append_cloned(t.feed("", true, 60))
+        assert plain(glue(rows)) == "  md\n  ```\n  | a | b |\n  **literal**\ndone"
+    }
+}
+
+test "markup never shows while it is typed" {
+    for s in ["- **Write code** in `Go`", "## Build locally", "> **Note**", "*italic*", "~~old text~~", "***important***", "[see details](https://example.org/a_(b))", "---"] {
+        let t = Transcript {}
+        let views = typed(mut t, s, 80)
+        for v in views {
+            for mark in ["*", "#", "`", "[", "]", "~", "---"] { assert !plain(v).contains(mark) }
+        }
+        let live = views[views.len() - 1].clone()
+        assert live.len() > 0
+        assert live == glue(t.feed("", true, 80))
+    }
+}
+
+test "unfinished Markdown" {
+    for (input, want) in [
+        ("`", ""), ("``", ""), ("```go", ""), ("|", ""), ("1. ", ""), ("--", ""), ("***", ""),
+        ("**almost*", "almost"), ("***bold italic**", "bold italic"), ("~~old~", "old"),
+        ("see [the guide]", "see the guide"), ("see [the guide](https://example.org/ab", "see the guide"),
+        ("![diagram", "diagram"), ("snake_case_name", "snake_case_name"),
+    ] {
+        let t = Transcript { partial: input.clone() }
+        assert plain(glue(t.preview(40))) == want
+    }
+}
+
+test "code and unsafe links stay literal" {
+    let t = Transcript {}
+    let _ = t.feed("```go\nx := a ** b", false, 60)
+    assert glue(t.preview(60)).contains("x := a ** b")
+    assert !rich("[file](file:///tmp/x)", false).contains("\u{1b}]")
+    assert !rich("[a](https://)", false).contains("\u{1b}]")
+    for (source, want) in [
+        ("- [x] **Run `go test` now**", "☑ Run go test now"), ("- [ ] *Read docs*", "☐ Read docs"),
+        ("**Use `go test", "Use go test"), ("`**literal**`", "**literal**"),
+    ] { assert plain(paragraph(source, true)) == want }
+}
+
+test "tables stay complete while they grow" {
+    let t = Transcript {}
+    for v in typed(mut t, "| Name | Job |\n| --- | --- |\n| **Mouse** | Terminal assistant |", 27) {
+        assert !v.contains("|") && !v.contains("*") && !v.contains("---")
+    }
+    let final = t.feed("", true, 27)
+    for r in final { assert width(r) <= 27 }
+    assert glue(final).contains("Mouse")
+
+    t = Transcript {}
+    let _ = t.feed("```text\n| foo | bar |", false, 60)
+    assert glue(t.preview(60)).contains("| foo | bar |")
+
+    t = Transcript {}
+    let _ = t.feed("| Name | Job |\n| --- | --- |\n| One | A |\n", false, 50)
+    let before = glue(t.preview(50))
+    assert before.contains("One")
+    for v in typed(mut t, "| Two | A much longer description ", 50) { assert v == before }
+    let _ = t.feed("|", false, 50)
+    let live = glue(t.preview(50))
+    assert live.contains("Two")
+    assert live == glue(t.feed("", true, 50))
+}
+
+test "bars inside cells and narrow tables" {
+    let t = Transcript {}
+    let _ = t.feed("| Input | Meaning |\n|---|---|\n| `a || b` | a \\| b |", false, 50)
+    assert !t.hold_row()
+    let wide = glue(t.preview(50))
+    assert wide.contains("a || b") && wide.contains("a | b") && wide.contains("┬")
+    let narrow = glue(t.feed("", true, 10))
+    assert narrow.contains("a || b") && !narrow.contains("---") && !narrow.contains("`")
+}
+
+test "highlighting never loses text" {
+    for (language, code) in [
+        ("Go", "func main() { print(123) } // foo"), ("typescript", "const id = \"http://localhost\""), ("rs", "let x = true;"),
+        ("python", "print('# hello') # test"), ("bash", "echo \"$$HOME\""), ("json", "{\"key\": false}"), ("diff", "+ hello"), ("go", "x := \"é\\é日"),
+    ] {
+        let t = Transcript {}
+        let _ = t.feed("```$language\n", false, 70)
+        let live = ""
+        for c in code.chars() {
+            let _ = t.feed(std.text.from_scalar(c), false, 70)
+            live = glue(t.preview(70))
+            assert plain(live) == "  ${t.partial}"
+        }
+        assert live.contains("\u{1b}[")
+        assert live == glue(t.feed("\n```", true, 70))
+    }
+}
+
+test "block comments continue on the next line" {
+    let t = Transcript {}
+    let _ = t.feed("```go\n/* start\nreturn */", false, 80)
+    assert t.comment
+    assert t.preview(80)[0].contains(DIM.render("return */"))
+    assert t.comment
+    let out = t.feed("\nreturn 1\n/* end\n```\n```unknown\nreturn 2\n```", true, 80)
+    assert out[1].contains(ACCENT.render("return"))
+    assert out[out.len() - 1] == "  return 2"
+}
+
+test "frames end between words and keep blocks together" {
+    for (before, first, rest) in [
+        (Transcript {}, "Hello  ", "world"),
+        (Transcript {}, "## First ", "heading"),
+        (Transcript {}, "- **Write ", "code**"),
+        (Transcript {}, "⏱️ ", "日本語 text"),
+        (Transcript {}, "```go\nfunc main() {}\n```\n", "Done."),
+        (Transcript { partial: "``" }, "`go\nx := 1\n```\n", "Next"),
+        (Transcript { fence: "```" }, "a b\nc d\n```\n", "After"),
+        (Transcript {}, "~~~go\nx := 1\n~~~\n", "After"),
+        (Transcript {}, "````md\n```go\nx := 1\n```\n````\n", "After"),
+        (Transcript { partial: "| A" }, " | B |\n| - | - |\n| one | two |\n", "After"),
+    ] { assert before.frame_end("$first$rest", 1) == first.len() }
+}

@@ -1,0 +1,159 @@
+namespace ui
+
+/// Resizing must not change where a paragraph is split during playback.
+const MAX_PARTIAL: u64 = 8192
+
+/// Turns Markdown that arrives in pieces into styled lines.
+struct Transcript {
+    comment: bool = false
+    fence: str = ""
+    language: str = ""
+    partial: str = ""
+    table: Vec<str> = []
+}
+
+/// Opens or closes a code block when `s` is a fence. A longer fence can contain
+/// literal examples of shorter fences.
+fn Transcript.boundary(mut t: Transcript, s: str) -> bool {
+    let line = drop_spaces(s)
+    if s.len() - line.len() > 3 || line.len() < 3 { return false }
+    let mark = line.byte(0)
+    if mark != '`' && mark != '~' { return false }
+    let end = line.skip_bytes(0, |b| b == mark)
+    if end < 3 { return false }
+    let rest = line[end..].clone()
+    if t.fence.len() > 0 {
+        if mark != t.fence.byte(0) || end < t.fence.len() || rest.trim().len() > 0 { return false }
+        t.fence = ""
+        t.language = ""
+        t.comment = false
+        return true
+    }
+    if mark == '`' && rest.contains("`") { return false }
+    t.fence = line[0..end].clone()
+    let words = rest.split_whitespace()
+    if words.len() > 0 { t.language = words[0].clone() }
+    true
+}
+
+priv fn drop_spaces(s: str) -> str { s[s.skip_bytes(0, |b| b == ' ')..].clone() }
+
+/// Adds one complete source line.
+fn Transcript.line(mut t: Transcript, raw: str, w: u64) -> Vec<str> {
+    let s = clean(raw)
+    if t.fence.len() == 0 && is_row(s) && t.table.len() < 80 {
+        t.table.push(s)
+        return []
+    }
+    let out = t.flush_table(w)
+    if t.boundary(s) {
+        if t.language.len() > 0 { out.push(DIM.render("  ${t.language}")) }
+        return out
+    }
+    out.push(t.format(s, false, w))
+    out
+}
+
+fn Transcript.format(mut t: Transcript, s: str, partial: bool, w: u64) -> str {
+    if partial {
+        let mark = drop_spaces(s)
+        if t.boundary(s) || mark == "`" || mark == "``" || mark == "~" || mark == "~~" { return "" }
+    }
+    if t.fence.len() > 0 { return "  ${t.highlight(s)}" }
+    if s.len() >= 3 {
+        let first = s.byte(0)
+        if (first == '-' || first == '*' || first == '_') && s.skip_bytes(0, |b| b == first) == s.len() {
+            if partial && first != '-' { return "" }
+            return DIM.render("─".repeat(std.num.min(48, w)))
+        }
+    }
+    paragraph(s, partial)
+}
+
+/// Adds streamed text and returns the lines that are now complete.
+fn Transcript.feed(mut t: Transcript, delta: str, finish: bool, w: u64) -> Vec<str> {
+    let lines = "${t.partial}$delta".split("\n")
+    let out: Vec<str> = []
+    for i in 0..lines.len() - 1 { out.append_cloned(t.line(lines[i], w)) }
+    t.partial = lines[lines.len() - 1].clone()
+    // Flush large lines in chunks so a one-line response never grows the draft view indefinitely.
+    while t.partial.len() > MAX_PARTIAL {
+        let cut = t.partial.floor_char_boundary(MAX_PARTIAL)
+        let space = t.partial[0..cut].rfind(" ") ?? 0
+        if space > MAX_PARTIAL / 2 { cut = space + 1 }
+        let head = t.partial[0..cut].clone()
+        t.partial = t.partial[cut..].clone()
+        out.append_cloned(t.line(head, w))
+    }
+    if finish {
+        if t.partial.len() > 0 { out.append_cloned(t.line(t.partial.clone(), w)) }
+        out.append_cloned(t.flush_table(w))
+        t = Transcript {}
+    }
+    out
+}
+
+/// The unfinished end of the reply, styled as it will look when it is complete.
+fn Transcript.preview(t: Transcript, w: u64) -> Vec<str> {
+    let copy = t.clone()
+    let s = clean(t.partial)
+    let lines = t.table.clone()
+    if t.fence.len() == 0 && s.starts_with("|") {
+        if !t.hold_row() { lines.push(s) }
+        s = ""
+    }
+    let out = draw_table(lines, w)
+    if s.len() > 0 {
+        let text = copy.format(s, true, w)
+        if text.len() > 0 { out.push(text) }
+    }
+    out
+}
+
+/// Where to cut `text` so that at least `target` bytes appear in one frame. Cuts fall between
+/// words. Code blocks and tables that already arrived stay together.
+fn Transcript.frame_end(before: Transcript, text: str, target: u64) -> u64 {
+    let t = before.clone()
+    let pos: u64 = 0
+    while pos < text.len() {
+        let stop = text.find_byte_in(pos, text.len(), 10u8)
+        let line = text[pos..stop].clone()
+        let end = std.num.min(stop + 1, text.len())
+        let first = pos == 0 && before.partial.len() > 0
+        let prefix = if first { "${before.partial}$line" } else { line.clone() }
+        if t.boundary(prefix) || t.fence.len() > 0 {
+            pos = end
+            if t.fence.len() == 0 && pos >= target { return pos }
+            continue
+        }
+        if prefix.starts_with("|") {
+            pos = end
+            if pos >= target && !text[pos..].starts_with("|") { return pos }
+            continue
+        }
+        if end >= target {
+            let from = if first { 0 } else { marker_end(line) }
+            let in_space = false
+            let at = from
+            while at < line.len() {
+                let c = line.decode_char(at)
+                let space = std.text.is_whitespace(c.c)
+                if in_space && !space && pos + at >= target { return pos + at }
+                in_space = space
+                at += c.len
+            }
+            if line.trim().len() > 0 { return end }
+        }
+        pos = end
+    }
+    text.len()
+}
+
+/// Skips a list, quote or heading marker, which must stay with the first word after it.
+priv fn marker_end(line: str) -> u64 {
+    let from = line.len() - line.trim_start().len()
+    let space = line.find_byte_in(from, line.len(), ' ')
+    if space == line.len() { return from }
+    let mark = line[from..space].clone()
+    if mark == "-" || mark == "+" || mark == "*" || mark == ">" || mark.skip_bytes(0, |b| b == '#') == mark.len() { space + 1 } else { from }
+}
