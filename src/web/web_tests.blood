@@ -9,8 +9,8 @@ priv fn sample(n: u64, r: Incoming) -> demo.Reply {
     }
 }
 
-priv fn request(url: str, body: Option<str>) -> Request {
-    Request { method: "POST", url: url.clone(), headers: ["Authorization: Bearer a\"b\\c"], body: body.clone(), seconds: 20, temp: "/tmp" }
+priv fn request(url: str, body: Option<str>) -> Request needs { std.sys.Env } {
+    Request { method: "POST", url: url.clone(), headers: ["Authorization: Bearer a\"b\\c"], body: body.clone(), seconds: 20, temp: base.Env.load().temp_dir() }
 }
 
 /// Runs against a real loopback server and the real curl.
