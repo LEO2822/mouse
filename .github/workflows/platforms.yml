@@ -13,6 +13,32 @@ permissions:
   contents: read
 
 jobs:
+  blood:
+    if: github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      BLOOD_VERSION: 0.0.22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the Blood compiler
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/install.sh" "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Test and build the Blood version
+        run: |
+          blood check
+          blood test
+          blood build mouse.main -o ./mouse --release
+          blood build playground.main -o ./playground-demo --dev
+          ./mouse --version
   native:
     if: github.event.repository.private == false
     strategy:
