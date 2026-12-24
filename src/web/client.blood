@@ -68,7 +68,7 @@ pub fn has_control(s: str) -> bool {
 
 priv fn config(r: Request, spool: str) -> str fails { base.Fault } {
     let out = "silent\nshow-error\nno-buffer\ninclude\nsuppress-connect-headers\n"
-    out.push("max-time = ${r.seconds}\n")
+    out.push("connect-timeout = 30\nmax-time = ${r.seconds}\n")
     // Plain HTTP is only for a test or benchmark server on this machine.
     let local = r.url.starts_with("http://127.0.0.1:")
     put(mut out, "proto", if local { "=http" } else { "=https" })
