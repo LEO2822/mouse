@@ -341,7 +341,7 @@ test "attached files are read once and stay out of view and history" {
         let large = try attach(m.dir, named)
         assert large is .Err(_)
         base.write_private(std.path.join(m.dir, ".gitignore"), "main.go\n")?
-        assert base.run_tool("git", ["init", "-q", m.dir.clone()], "")?.code == 0
+        assert base.run_tool("git", ["init", "-q", m.dir.clone()], "", base.QUICK_NS)?.code == 0
         end_with(mut m, "ok")
         fail_with(mut m, .Cancelled)
         m.prompt.set("@main.go")

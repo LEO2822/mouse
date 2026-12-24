@@ -9,15 +9,21 @@ test "only visible text files of the project can be attached" {
         for (name, data) in [("read me.txt", "hello"), (".env", "secret"), ("private.pem", "key"), ("big", "x".repeat(FILE_BYTES + 1)), ("binary", "a\0b"), ("ignored", "private"), (".gitignore", "ignored\n")] {
             base.write_private(std.path.join(dir, name), data)?
         }
-        assert base.run_tool("/bin/ln", ["-s", std.path.join(dir, "read me.txt"), std.path.join(dir, "link")], "")?.code == 0
+        assert base.run_tool("/bin/ln", ["-s", std.path.join(dir, "read me.txt"), std.path.join(dir, "link")], "", base.QUICK_NS)?.code == 0
         for name in [".env", "../read me.txt", "/etc/passwd", "big", "binary", "link", "private.pem", "./link", "."] {
             let got = try read_text(dir, name)
             assert got is .Err(_)
         }
         assert read_text(dir, "read me.txt")? == "hello"
         assert project_files(dir).contains("read me.txt") && project_files(dir).contains("ignored")
-        assert base.run_tool("git", ["init", "-q", dir.clone()], "")?.code == 0
+        assert base.run_tool("git", ["init", "-q", dir.clone()], "", base.QUICK_NS)?.code == 0
         assert std.text.join(project_files(dir), "|") == "big|binary|read me.txt"
+        // A warning from Git must not hide the first ignored path.
+        base.write_private(std.path.join(dir, "ignored.txt"), "ignored.txt\n")?
+        assert base.run_tool("/bin/chmod", ["000", std.path.join(dir, "ignored.txt")], "", base.QUICK_NS)?.code == 0
+        assert base.run_tool("git", ["-C", dir.clone(), "config", "core.excludesFile", std.path.join(dir, "ignored.txt")], "", base.QUICK_NS)?.code == 0
+        let refused = try attach(dir, ["ignored"])
+        assert refused is .Err(_) && !project_files(dir).contains("ignored")
     }
 }
 
@@ -46,7 +52,7 @@ test "two windows share one stash" {
         let other = Stash.at(t.path(), "elsewhere")
         other.reload()?
         assert other.items.len() == 0
-        let mode = base.run_tool("/bin/ls", ["-l", std.path.join(one.dir, one.items[0].name)], "")?.out
+        let mode = base.run_tool("/bin/ls", ["-l", std.path.join(one.dir, one.items[0].name)], "", base.QUICK_NS)?.out
         assert mode.starts_with("-rw-------")
         one.remove()?
         let twice = try two.remove()

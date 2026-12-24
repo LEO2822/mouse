@@ -71,7 +71,7 @@ fn ignored_files(dir: str, paths: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.
         at = up
     }
     let input = "${std.text.join(paths, "\0")}\0"
-    let r = base.run_tool("git", ["-C", dir.clone(), "-c", "core.fsmonitor=false", "check-ignore", "--stdin", "-z"], input)?
+    let r = base.run_tool("git", ["-C", dir.clone(), "-c", "core.fsmonitor=false", "check-ignore", "--stdin", "-z"], input, base.QUICK_NS)?
     if r.code == 1 { return [] }
     if r.code != 0 { fail base.message("Could not check Git ignore rules") }
     r.out.split("\0")
@@ -106,6 +106,7 @@ priv fn scan(root: str, folder: str, mut paths: Vec<str>, mut seen: u64) needs {
 }
 
 /// Reads one text file inside `dir`. Links could lead out of the project, so they are refused.
+// shortcut: a command that swaps a parent folder for a link between the check and the read wins, open folder by folder if commands stop being trusted.
 fn read_text(dir: str, path: str) -> str needs { std.sys.Fs } fails { base.Fault } {
     if !is_project_path(path) { fail base.message("choose a visible project file") }
     let at = dir.clone()

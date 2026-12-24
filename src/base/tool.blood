@@ -3,33 +3,51 @@ namespace base
 pub struct Ran {
     pub code: u64
     pub out: str
+    pub errors: str
 }
 
-/// Runs a system tool, sends `input` to it, and returns its exit code and merged output.
-pub fn run_tool(program: str, args: Vec<str>, input: str) -> Ran needs { std.sys.Process } fails { Fault } {
+/// Long enough for a person to unlock the key store.
+// shortcut: a stop does not end a tool early, pass a `Stop` if quitting during that dialog gets annoying.
+pub const PATIENT_NS: u64 = 60_000_000_000
+pub const QUICK_NS: u64 = 2_000_000_000
+
+/// Runs a system tool, sends `input` to it, and returns its exit code and output. It is killed after `limit_ns`.
+pub fn run_tool(program: str, args: Vec<str>, input: str, limit_ns: u64) -> Ran needs { std.sys.Process } fails { Fault } {
     let c = std.sys.command(program)
     c.args = args.clone()
-    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    c.timeout_ns = limit_ns
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { .. } => fail message("could not start $program") }
     // A tool that exits early closes its input. Its exit code tells the story.
     let _ = try child.write_all(input)
     child.close_stdin()
+    let ended = child.wait_within(limit_ns) ?? .None
+    if ended.is_none() {
+        std.sys.IoChild.abort(move child)
+        fail message("$program did not finish in time")
+    }
     let done = std.sys.IoChild.close(move child) catch { std.sys.IoError { kind, path } => fail io_fault(std.sys.io(kind, path)) }
     let code: u64 = match done.status {
         .Code(n) => n.to_u64(),
         _ => 255,
     }
-    Ran { code: code, out: done.stdout.clone() }
+    Ran { code: code, out: done.stdout.clone(), errors: done.stderr.clone() }
 }
 
 /// Sends `input` to a tool and ignores its output. xclip stays in the background and would hold a pipe open.
 pub fn feed_tool(program: str, args: Vec<str>, input: str) -> bool needs { std.sys.Process } {
     let c = std.sys.command(program)
     c.args = args.clone()
+    c.timeout_ns = QUICK_NS
     let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { .. } => return false }
     let wrote = try child.write_all(input)
     child.close_stdin()
-    let done = try std.sys.IoChild.close(move child)
-    wrote is .Ok(_) && done is .Ok(d) && d.status is .Code(0)
+    let ended = child.wait_within(QUICK_NS) ?? .None
+    if ended.is_none() {
+        std.sys.IoChild.abort(move child)
+        return false
+    }
+    let _ = try std.sys.IoChild.close(move child)
+    wrote is .Ok(_) && ended is .Some(.Code(0))
 }

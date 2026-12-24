@@ -26,12 +26,12 @@ priv fn read_key(tool: str, user: str) -> str needs { std.sys.Process } fails { 
     } else {
         ["lookup", "service", SERVICE, "username", user.clone()]
     }
-    let r = base.run_tool(tool, args, "")?
+    let r = base.run_tool(tool, args, "", base.PATIENT_NS)?
     let text = r.out.trim()
     if r.code == 0 && text.len() > 0 { return decode_secret(text)? }
     // macOS answers 44 for a missing item. secret-tool prints nothing.
-    if r.code == 44 || text.len() == 0 || text.contains("could not be found") { fail .Login }
-    fail base.message("could not read the system key store: $text")
+    if r.code == 44 || "$text${r.errors}".trim().len() == 0 || r.errors.contains("could not be found") { fail .Login }
+    fail base.message("could not read the system key store: ${r.errors.trim()}")
 }
 
 priv fn write_key(tool: str, user: str, secret: str) needs { std.sys.Process } fails { base.Fault } {
@@ -39,9 +39,9 @@ priv fn write_key(tool: str, user: str, secret: str) needs { std.sys.Process } f
         // The command travels through standard input, so other processes cannot see the secret.
         let line = "add-generic-password -U -s $SERVICE -a $user -w $BASE64${std.enc.base64_str(secret, .Standard)}\n"
         if line.len() > 4096 { fail base.message("the key is too long") }
-        base.run_tool(tool, ["-i"], line)?
+        base.run_tool(tool, ["-i"], line, base.PATIENT_NS)?
     } else {
-        base.run_tool(tool, ["store", "--label=Mouse $user", "service", SERVICE, "username", user.clone()], secret)?
+        base.run_tool(tool, ["store", "--label=Mouse $user", "service", SERVICE, "username", user.clone()], secret, base.PATIENT_NS)?
     }
-    if r.code != 0 { fail base.message("could not write to the system key store: ${r.out.trim()}") }
+    if r.code != 0 { fail base.message("could not write to the system key store: ${r.errors.trim()}") }
 }
