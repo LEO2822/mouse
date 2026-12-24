@@ -1,0 +1,78 @@
+namespace web
+
+priv fn sample(n: u64, r: demo.Request) -> demo.Reply {
+    match n {
+        0 => demo.Reply { status: 503, head: "Retry-After: 7\r\n" },
+        1 => demo.Reply.text("${r.method} ${r.path} ${r.body.len()}"),
+        2 => demo.Reply { chunks: [demo.Chunk { text: "first" }], hang: true },
+        _ => demo.Reply.text(std.text.repeat("x", 5000)),
+    }
+}
+
+priv fn request(url: str, body: Option<str>) -> Request {
+    Request { method: "POST", url: url.clone(), headers: ["Authorization: Bearer a\"b\\c"], body: body.clone(), seconds: 20 }
+}
+
+/// Runs against a real loopback server and the real curl.
+priv fn exchange(url: str, stop: base.Stop) -> str needs { std.sys.Host } fails { base.Fault } {
+    let a = fetch(request(url, .Some("{}")), 1000, stop, 1)?
+    if a.status != 503 || a.retry_after != "7" { return "status ${a.status} ${a.retry_after}" }
+    // Quotes, backslashes and a body too large for one config line must arrive unchanged.
+    let big = std.text.repeat("\"\\\n\t'$$é", 9000)
+    let b = fetch(request("$url/v1/x", .Some(big.clone())), 1000, stop, 1)?
+    let echoed = b.body.to_str() ?? ""
+    if echoed != "POST /v1/x ${big.len()}" { return "large body: $echoed" }
+    let s = open(request(url, .Some("a\"b\\\n")))?
+    let got = loop (tries: u64 = 0) {
+        let p = s.pull(20_000_000)
+        if p is .Data { break true }
+        if tries > 200 { break false }
+        continue(tries + 1)
+    }
+    let first = s.body.to_str() ?? ""
+    Stream.close(move s)
+    if !got || first != "first" { return "stream: $first" }
+    let c = try fetch(request(url, .None), 1000, stop, 1)
+    match c {
+        .Err(e) => e.text(),
+        .Ok(_) => "accepted a large response",
+    }
+}
+
+test "requests reach a server through curl and can be abandoned" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = demo.listen()?
+        let url = demo.address(listener) ?? ""
+        let seen = std.sync.Channel.new<demo.Request>(16)
+        let stop = base.Stop.new()
+        let closing = base.Stop.new()
+        let result = ""
+        scope {
+            let t = fork { demo.serve(listener, seen, closing, sample) }
+            result = exchange(url, stop) catch { e => e.text() }
+            closing.cancel(1)
+            std.tasks.Task.join_ok(move t)
+        }
+        let bodies: Vec<demo.Request> = []
+        let _ = seen.drain(mut bodies)
+        std.sync.Channel.release(move seen)
+        base.Stop.release(move stop)
+        base.Stop.release(move closing)
+        std.sys.Net.close_quiet(move listener)
+        assert result == "response is too large"
+        assert bodies.len() == 4
+        assert bodies[0].head.contains("Authorization: Bearer a\"b\\c")
+        assert bodies[1].body == std.text.repeat("\"\\\n\t'$$é", 9000)
+        assert bodies[2].body == "a\"b\\\n"
+    }
+}
+
+test "a stopped request reports cancellation" {
+    provide { std.sys.Host } {
+        let stop = base.Stop.new()
+        stop.cancel(4)
+        let r = try fetch(request("http://127.0.0.1:9", .None), 1000, stop, 4)
+        base.Stop.release(move stop)
+        assert r is .Err(.Cancelled)
+    }
+}

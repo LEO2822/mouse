@@ -1,0 +1,219 @@
+namespace web
+
+// The system curl does the networking. Blood's TLS is unaudited and Mouse sends real credentials.
+// Everything secret travels through curl's standard input, never through its arguments.
+
+/// Bodies above this size go through a private file, because old curl versions limit config lines.
+const INLINE_BODY: u64 = 32768
+const HEAD_LIMIT: u64 = 262144
+
+pub struct Request {
+    pub method: str
+    pub url: str
+    pub headers: Vec<str>
+    pub body: Option<str>
+    pub seconds: u64
+}
+
+pub enum Pull {
+    Idle
+    Data
+    End
+    Failed { fault: base.Fault }
+}
+
+/// One running request. `body` holds the bytes that arrived and were not consumed yet.
+pub struct Stream {
+    priv child: std.sys.IoChild
+    priv head: std.bytes.Bytes
+    priv spool: str
+    pub body: std.bytes.Bytes
+    /// Zero until the response headers are complete.
+    pub status: u64
+    pub retry_after: str
+}
+
+pub struct Response {
+    pub status: u64
+    pub retry_after: str
+    pub body: std.bytes.Bytes
+}
+
+priv fn curl() -> str { if std.os.macos() { "/usr/bin/curl" } else { "curl" } }
+
+priv fn put(mut out: str, name: str, value: str) {
+    out.push(name)
+    out.push(" = \"")
+    for c in value.chars() {
+        match c {
+            '\\' => out.push("\\\\"),
+            '"' => out.push("\\\""),
+            '\n' => out.push("\\n"),
+            '\r' => out.push("\\r"),
+            '\t' => out.push("\\t"),
+            _ => out.push_scalar(c),
+        }
+    }
+    out.push("\"\n")
+}
+
+pub fn has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < 32 || s.byte(i) == 127 { return true }
+    }
+    false
+}
+
+priv fn config(r: Request, spool: str) -> str fails { base.Fault } {
+    let out = "silent\nshow-error\nno-buffer\ninclude\nsuppress-connect-headers\n"
+    out.push("max-time = ${r.seconds}\n")
+    // Plain HTTP is only for a test or benchmark server on this machine.
+    let local = r.url.starts_with("http://127.0.0.1:")
+    put(mut out, "proto", if local { "=http" } else { "=https" })
+    if local { put(mut out, "noproxy", "*") }
+    put(mut out, "url", r.url)
+    put(mut out, "request", r.method)
+    put(mut out, "user-agent", "mouse")
+    put(mut out, "header", "Expect:")
+    for h in r.headers {
+        if has_control(h) { fail base.message("invalid request header") }
+        put(mut out, "header", h)
+    }
+    if r.body is .Some(body) {
+        if spool.len() > 0 { put(mut out, "data-binary", "@$spool") } else { put(mut out, "data-raw", body) }
+    }
+    out
+}
+
+pub fn open(r: Request) -> Stream needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } fails { base.Fault } {
+    let spool = ""
+    if r.body is .Some(body) {
+        if body.len() > INLINE_BODY {
+            spool = std.path.join(base.temp_dir(), "mouse-request-${base.token()?}")
+            base.create_private(spool, body)?
+        }
+    }
+    let started = try launch(r, spool)
+    match move started {
+        .Ok(s) => move s,
+        .Err(e) => {
+            discard(spool)
+            fail e
+        },
+    }
+}
+
+priv fn discard(spool: str) needs { std.sys.Fs } {
+    if spool.len() > 0 { let _ = try std.sys.Fs.remove(spool) }
+}
+
+priv fn launch(r: Request, spool: str) -> Stream needs { std.sys.Process } fails { base.Fault } {
+    let text = config(r, spool)?
+    let c = std.sys.command(curl())
+    // -q must come first: it ignores the user's .curlrc.
+    c.args = ["-q", "--config", "-"]
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(c, opts) catch { std.sys.IoError { .. } => fail base.message("could not start curl") }
+    let sent = try child.write_all(text)
+    if sent is .Err(_) {
+        std.sys.IoChild.abort(move child)
+        fail base.message("could not send the request to curl")
+    }
+    child.close_stdin()
+    Stream { child: move child, head: std.bytes.Bytes.new(), spool: spool.clone(), body: std.bytes.Bytes.new(), status: 0, retry_after: "" }
+}
+
+/// Waits up to `wait_ns` for more bytes. After `End` or `Failed`, close the stream.
+pub fn Stream.pull(mut s: Stream, wait_ns: u64) -> Pull {
+    let reading_head = s.status == 0
+    let got = if reading_head { try s.child.read_stdout_within(mut s.head, wait_ns) } else { try s.child.read_stdout_within(mut s.body, wait_ns) }
+    match got {
+        .Ok(n) => {
+            if n == 0 { return s.ending() }
+            if reading_head {
+                while s.status == 0 && s.take_head() {}
+                if s.head.len() > HEAD_LIMIT { return .Failed(base.message("response headers are too large")) }
+                if s.status == 0 { return .Idle }
+            }
+            .Data
+        },
+        .Err(e) => if e.kind is .TimedOut { .Idle } else { .Failed(base.io_fault(e)) },
+    }
+}
+
+/// Reads one header block. Interim 1xx blocks are skipped.
+priv fn Stream.take_head(mut s: Stream) -> bool {
+    let end = std.bytes.find(s.head, 0, s.head.len(), "\r\n\r\n")
+    if end == s.head.len() { return false }
+    let text = std.text.from_utf8_lossy(s.head.view_range(0, end))
+    s.head.consume(end + 4)
+    let lines = text.split("\r\n")
+    let first = lines[0].split(" ")
+    let status = if first.len() > 1 { std.num.parse_u64(first[1]) ?? 0 } else { 0 }
+    if status < 200 { return true }
+    for line in lines {
+        let field = std.text.split_once(line, ":") catch { std.NotFound { .. } => continue }
+        if std.text.eq_ignore_ascii_case(field.before, "retry-after") { s.retry_after = field.after.trim() }
+    }
+    s.status = status
+    s.body.push_bytes(s.head)
+    s.head.clear()
+    false
+}
+
+priv fn Stream.ending(mut s: Stream) -> Pull {
+    let exit = s.child.wait_within(5_000_000_000) catch { std.sys.IoError { .. } => .None }
+    match exit {
+        .Some(.Code(0)) => if s.status == 0 { .Failed(base.message("empty response")) } else { .End },
+        // curl reports its own time limit as 28, which is safe to try again.
+        .Some(.Code(28)) => .Failed(.Temporary { text: "request timed out", after: "" }),
+        _ => {
+            let err = std.bytes.Bytes.new()
+            let _ = try s.child.read_stderr_within(mut err, 100_000_000)
+            let text = std.text.from_utf8_lossy(err).trim()
+            .Failed(base.message(if text.len() > 0 { text } else { "connection failed" }))
+        },
+    }
+}
+
+pub fn Stream.close(move s: Stream) needs { std.sys.Process, std.sys.Fs } {
+    let Stream { child, spool, .. } = move s
+    std.sys.IoChild.abort(move child)
+    discard(spool)
+}
+
+/// A complete small response. Fails when it exceeds `limit` bytes or `stop` reaches `id`.
+pub fn fetch(r: Request, limit: u64, stop: base.Stop, id: u64) -> Response needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Random } fails { base.Fault } {
+    let s = open(r)?
+    let fault: Option<base.Fault> = loop {
+        if stop.hit(id) { break .Some(.Cancelled) }
+        if s.body.len() > limit { break .Some(base.message("response is too large")) }
+        match s.pull(20_000_000) {
+            .Idle | .Data => {},
+            .End => break .None,
+            .Failed(f) => break .Some(f.clone()),
+        }
+    }
+    let out = Response { status: s.status, retry_after: s.retry_after.clone(), body: s.body.clone() }
+    Stream.close(move s)
+    if fault is .Some(f) { fail f.clone() }
+    out
+}
+
+pub fn status_text(status: u64) -> str {
+    let name = match status {
+        400 => " Bad Request",
+        401 => " Unauthorized",
+        402 => " Payment Required",
+        403 => " Forbidden",
+        404 => " Not Found",
+        408 => " Request Timeout",
+        429 => " Too Many Requests",
+        500 => " Internal Server Error",
+        502 => " Bad Gateway",
+        503 => " Service Unavailable",
+        504 => " Gateway Timeout",
+        _ => "",
+    }
+    "$status$name"
+}
