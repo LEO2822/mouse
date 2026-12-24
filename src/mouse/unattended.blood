@@ -1,0 +1,85 @@
+namespace mouse
+
+/// The outcome of one unattended run.
+struct Report {
+    provider: str
+    model: str
+    effort: str
+    reply: str = ""
+    error: str = ""
+    commands: u64 = 0
+    input: u64 = 0
+    output: u64 = 0
+    duration_ms: u64 = 0
+}
+
+fn Report.json(r: Report) -> str {
+    let b = std.bytes.Bytes.new()
+    for (name, value, always) in [
+        ("{\"provider\":", r.provider.clone(), true), (",\"model\":", r.model.clone(), true), (",\"effort\":", r.effort.clone(), true),
+        (",\"reply\":", r.reply.clone(), false), (",\"error\":", r.error.clone(), false),
+    ] {
+        if always || value.len() > 0 {
+            b.push_str(name)
+            base.quote(mut b, value)
+        }
+    }
+    b.push_str(",\"commands\":${r.commands},\"input_tokens\":${r.input},\"output_tokens\":${r.output},\"duration_ms\":${r.duration_ms}}")
+    std.bytes.Bytes.into_str_lossy(move b)
+}
+
+/// Runs one prompt without a screen. Nobody can answer a question, so a command that needs approval ends the run.
+fn run_once(p: agent.Provider, dir: str, mode: agent.Mode, prompt: str, timeout_ns: u64) -> Report needs { std.sys.Host, std.tasks.Tasks } {
+    let r = Report { provider: p.name.clone(), model: p.model.clone(), effort: p.effort.clone() }
+    let start = std.sys.Clock.now()
+    let opened = try std.sys.Signals.open([.Int, .Term])
+    match move opened {
+        .Err(e) => { r.error = base.io_fault(e).text() },
+        .Ok(signals) => {
+            let port = agent.Port.new()
+            scope {
+                let t = fork { work(p, port, dir, mode, prompt) }
+                watch(port, signals, start + timeout_ns, mut r)
+                std.tasks.Task.join_ok(move t)
+            }
+            agent.Port.release(move port)
+            let _ = try std.sys.Signals.close(move signals)
+        },
+    }
+    r.duration_ms = (std.sys.Clock.now() - start) / 1_000_000
+    r
+}
+
+priv fn work(p: agent.Provider, port: agent.Port, dir: str, mode: agent.Mode, prompt: str) needs { base.Work } {
+    let o = agent.run(p, port, 1, dir, mode, prompt, [])
+    let _ = port.events.send(.Finished { outcome: o })
+}
+
+/// Waits for the end of the run and stops it when it takes too long, needs a person, or gets a signal.
+priv fn watch(port: agent.Port, signals: std.sys.SignalWatcher, deadline: u64, mut r: Report) needs { std.sys.Host } {
+    let cause = ""
+    loop {
+        if cause.len() == 0 {
+            let signal = std.sys.Signals.try_recv(signals) ?? .None
+            if std.sys.Clock.now() > deadline { cause = base.Fault.TimedOut.text() }
+            else if signal.is_some() { cause = base.Fault.Cancelled.text() }
+            if cause.len() > 0 { port.stop.cancel(1) }
+        }
+        let got = port.events.recv_timeout(20_000_000)
+        if got is .Ok(e) {
+            if e is .Ask { .. } && cause.len() == 0 {
+                cause = "Bash needs approval, unattended run stopped"
+                port.stop.cancel(1)
+            }
+            if e is .Finished { outcome } {
+                r.commands = outcome.turn.runs
+                r.input = outcome.turn.usage.input
+                r.output = outcome.turn.usage.output
+                let n = outcome.turn.messages.len()
+                if outcome.fault is .Some(f) { r.error = if cause.len() > 0 { cause } else { f.text() } }
+                else if n > 0 { r.reply = outcome.turn.messages[n - 1].text.clone() }
+                return
+            }
+        }
+    }
+}
